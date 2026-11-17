@@ -61,6 +61,7 @@ from app.gui.project_dialog import ProjectEditorDialog
 from app.gui.test_detail import TestDetailPanel, result_name
 from core.macros.registry import MacroRegistry, _MACROS_DIR
 from app.services.device import PROBE_FT2232H, DeviceService, ProbeInfo
+from app.gui.operator_dialog import OperatorBridge
 from app.services.runner import TestRunnerService
 from core.board.config import BoardConfig, set_active_board
 from core.board.loader import find_boards
@@ -78,7 +79,7 @@ from core.analysis.report_pdf  import PdfReport
 from core.project.config import ProjectConfig, set_active_project
 from core.project.loader import find_projects, save_project
 from core.target import STM32_DEV_IDS, McuInfo
-from tests_builtin import STANDARD_SUITE, summarize
+from tests_builtin import STANDARD_SUITE, operator, summarize
 from tests_builtin.base import BuiltinTest, TestResult, TestStatus
 from tests_builtin.plan import build_plan
 from app.gui.log_window import LogWindow
@@ -125,6 +126,9 @@ class MainWindow(QMainWindow):
 
         self._device = device or DeviceService(self)
         self._runner = runner or TestRunnerService(self._device, self)
+        # Testes que pedem medida ao operador (instrumento) abrem um diálogo aqui
+        self._operator = OperatorBridge(self)
+        operator.set_handler(self._operator.ask)
 
         self._total_tests:   int = 0
         self._pass_count:    int = 0
@@ -1390,6 +1394,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
 
     def closeEvent(self, event) -> None:
+        operator.set_handler(None)
         if self._runner.is_running:
             self._runner.abort()
         if self._device.is_connected:

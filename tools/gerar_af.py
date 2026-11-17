@@ -2,7 +2,9 @@
 
 O banco do CubeMX (db/mcu) é da ST e fica na instalação de cada máquina; este
 script só extrai os números de AF (os mesmos da tabela "Alternate function" do
-datasheet) para o mapa que a HAL consulta (src/hal/afmap.py).
+datasheet) para o mapa que a HAL consulta (src/hal/afmap.py). Grava também
+devices/<chip>/package.json: os pinos de I/O do encapsulamento e a posição
+física de cada um (para varrer "todos os pinos" e achar vizinhos).
 
 Uso:
     python tools/gerar_af.py STM32H753ZITx devices/stm32h753
@@ -68,6 +70,19 @@ def extract(modes_file: Path) -> dict[str, dict[str, int]]:
     return pins
 
 
+def package_pins(db: Path, mcu: str) -> tuple[str, dict[str, int]]:
+    """(encapsulamento, {"PA0": 34, ...}): pinos de porta do MCU e posição no encapsulamento."""
+    root = ET.parse(mcu_file(db, mcu)).getroot()
+    _strip_ns(root)
+    pins: dict[str, int] = {}
+    for el in root.iter("Pin"):
+        m = re.match(r"P[A-K]\d+", el.get("Name", ""))
+        pos = el.get("Position", "")
+        if m and el.get("Type") == "I/O" and pos.isdigit():
+            pins[m.group(0)] = int(pos)
+    return root.get("Package", ""), pins
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("mcu", help="nome do MCU no CubeMX (Mcu.UserName do .ioc), ex. STM32H753ZITx")
@@ -85,6 +100,11 @@ def main(argv: list[str] | None = None) -> int:
     out.write_text(json.dumps({"mcu": a.mcu, "origem": modes.name, "pins": pins},
                               indent=1, ensure_ascii=False, sort_keys=True), encoding="utf-8")
     print(f"{out}: {len(pins)} pinos, {sum(map(len, pins.values()))} sinais com AF")
+    package, positions = package_pins(a.cubemx / "db", a.mcu)
+    out = a.saida / "package.json"
+    out.write_text(json.dumps({"mcu": a.mcu, "package": package, "pins": positions},
+                              indent=1, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+    print(f"{out}: {package}, {len(positions)} pinos de I/O")
     return 0
 
 

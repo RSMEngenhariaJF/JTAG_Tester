@@ -29,6 +29,7 @@ dependencies = [
     "PyYAML>=6.0",
     "structlog>=24.1",
     "python-docx>=1.1",   # relatório Word (.docx) — licença MIT
+    "pyserial>=3.5",      # porta COM de pontes USB-serial (teste UART ↔ USB) — licença BSD-3-Clause
 ]
 
 [project.optional-dependencies]

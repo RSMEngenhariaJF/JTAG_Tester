@@ -25,6 +25,7 @@ o pino de um sinal no Pinout não exige mudar o teste nem o plano.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
@@ -321,3 +322,30 @@ def resolve(params: dict[str, Param], values: dict, project=None) -> SimpleNames
 def describe(params: dict[str, Param], values: dict) -> dict[str, str]:
     merged = {**defaults(params), **(values or {})}
     return {params[k].label: params[k].describe(merged[k]) for k in params}
+
+
+# ── Frequências em texto ("1k, 100k, 1M, 200M") ─────────────────────────────
+
+_SUFIXO = {"k": 1e3, "m": 1e6, "g": 1e9}
+
+
+def parse_freqs(text: str) -> list[float]:
+    """'1k, 100k, 1M, 200M' → [1e3, 1e5, 1e6, 2e8]."""
+    out = []
+    for tok in re.split(r"[,;\s]+", text.strip()):
+        if not tok:
+            continue
+        m = re.fullmatch(r"([\d.]+)\s*([kKmMgG]?)(?:[hH][zZ])?", tok)
+        if not m:
+            raise ValueError(f"frequência inválida: '{tok}'")
+        out.append(float(m.group(1)) * _SUFIXO.get(m.group(2).lower(), 1.0))
+    return sorted(set(out))
+
+
+def fmt_hz(hz: float | None) -> str:
+    if hz is None:
+        return "—"
+    for div, unit in ((1e6, "MHz"), (1e3, "kHz")):
+        if hz >= div:
+            return f"{hz / div:.4g} {unit}"
+    return f"{hz:.4g} Hz"

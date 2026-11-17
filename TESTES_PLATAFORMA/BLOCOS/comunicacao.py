@@ -215,6 +215,377 @@ class I2cVarredura(BuiltinTest):
                           measured=achados, expected=esperados or None)
 
 
+class I2cEeprom(BuiltinTest):
+    """EEPROM I2C (24xx): grava e lê de volta páginas espalhadas e restaura o conteúdo.
+
+    Por página: lê o original → grava o padrão A e confere → grava ~A e confere
+    (pega bits presos em 0 e em 1) → regrava o original e confere. O fim de cada
+    gravação é detectado por ACK polling (o chip não responde enquanto grava).
+    O conteúdo original de cada página vai para o registro do teste, para
+    recuperação manual se o teste for interrompido no meio.
+    """
+
+    name        = "I2C — EEPROM: escrita e leitura"
+    category    = "I2C"
+    description = ("Grava padrões em páginas espalhadas da EEPROM (24xx), lê de volta, mede o "
+                   "tempo de gravação e restaura o conteúdo original. Gravação ignorada com "
+                   "leitura intacta indica pino WP ativo.")
+    params = {
+        "periferico":  Periph("Periférico", ("I2C",)),
+        "endereco":    Text("Endereço I2C (7 bits)", "0x50", "ex.: 0x50"),
+        "capacidade":  Int("Capacidade (bytes)", 4096, minimum=128, maximum=131_072,
+                           help="24LC32 = 4096; 24LC256 = 32768"),
+        "pagina":      Int("Tamanho da página (bytes)", 32, minimum=8, maximum=256),
+        "bytes_endereco": Choice("Bytes de endereço interno", ("2", "1"),
+                                 help="2: 24xx32 a 24xx512; 1: 24xx01 a 24xx16"),
+        "paginas":     Int("Páginas testadas", 4, minimum=1, maximum=64,
+                           help="espalhadas do início ao fim da memória"),
+        "tempo_gravacao_ms": Float("Tempo máximo de gravação (ms)", 10.0, minimum=1.0,
+                                   maximum=100.0, help="24LC32: 5 ms (datasheet)"),
+        "pull_interno": Bool("Pull-up interno", False,
+                             help="Desmarque se a placa já tem resistores de pull-up"),
+    }
+
+    def _offsets(self) -> list[int]:
+        p = self.p
+        n_pag = p.capacidade // p.pagina
+        k = min(p.paginas, n_pag)
+        idx = sorted({round(i * (n_pag - 1) / max(1, k - 1)) for i in range(k)})
+        return [i * p.pagina for i in idx]
+
+    def _addr(self, base: int, off: int) -> tuple[int, bytes]:
+        if self.p.bytes_endereco == "2":
+            return base, bytes([off >> 8 & 0xFF, off & 0xFF])
+        return base | (off >> 8 & 0x7), bytes([off & 0xFF])      # 24xx16: bloco no endereço
+
+    def _run(self, pal) -> TestResult:
+        import time
+
+        from hal.i2c import I2c, I2cNackError
+
+        p = self.p
+        try:
+            base = int(p.endereco, 16)
+        except ValueError:
+            return self._fail(f"Endereço inválido: '{p.endereco}'")
+        if p.capacidade % p.pagina:
+            return self._fail("a capacidade deve ser múltipla do tamanho da página")
+        pull = "pull-up" if p.pull_interno else "nenhum"
+        passos, erros, tempos, falhas = [], 0, [], []
+        t0 = time.perf_counter()
+        with (_PinosAf(pal, p.periferico, ("SCL", "SDA"), open_drain=True, pull=pull),
+              I2c(pal, p.periferico.name) as bus):
+            bus.setup()
+            if bus.bus_busy():
+                return self._fail(f"{p.periferico.name}: barramento ocupado (SDA/SCL em 0?)")
+            if not bus.probe(base):
+                return self._fail(f"0x{base:02X} não responde em {p.periferico.name}")
+
+            def poll() -> float:
+                """Espera o fim da gravação (ACK); devolve o tempo em ms."""
+                t = time.perf_counter()
+                while not bus.probe(dev):
+                    if (time.perf_counter() - t) * 1000 > p.tempo_gravacao_ms:
+                        raise TimeoutError(
+                            f"gravação não terminou em {p.tempo_gravacao_ms:g} ms")
+                return (time.perf_counter() - t) * 1000
+
+            for k, off in enumerate(self._offsets(), 1):
+                dev, word = self._addr(base, off)
+                orig = b""
+                try:
+                    orig = bus.write_read(dev, word, p.pagina)
+                    a = bytes((off + i) & 0xFF ^ 0xA5 for i in range(p.pagina))
+                    obs = []
+                    for nome, padrao in (("A", a), ("~A", bytes(b ^ 0xFF for b in a))):
+                        bus.write(dev, word + padrao)
+                        tempos.append(poll())
+                        lido = bus.write_read(dev, word, p.pagina)
+                        ruins = sum(x != y for x, y in zip(lido, padrao, strict=True))
+                        erros += ruins
+                        if ruins and lido == orig:
+                            obs.append(f"{nome}: gravação ignorada (WP ativo?)")
+                        elif ruins:
+                            obs.append(f"{nome}: {ruins} bytes diferentes")
+                    bus.write(dev, word + orig)
+                    tempos.append(poll())
+                    if bus.write_read(dev, word, p.pagina) != orig:
+                        falhas.append(f"0x{off:04X}: original NÃO restaurado")
+                        obs.append("original não restaurado")
+                except (I2cNackError, TimeoutError) as exc:
+                    falhas.append(f"0x{off:04X}: {exc}")
+                    obs = [str(exc)]
+                passos.append([str(k), f"página 0x{off:04X}",
+                               f"{(time.perf_counter() - t0) * 1000:.0f}",
+                               f"original: {orig.hex(' ')}",
+                               "; ".join(obs) or "padrões A e ~A conferidos; original restaurado"])
+        self.audit["passos"] = passos
+        ms = MeasurementSet()
+        ms.add(Measurement("eeprom_bytes_errados", float(erros), "bytes", limit_max=0.0,
+                           nominal=0.0, description=f"bytes lidos diferentes do gravado em "
+                                                    f"{len(passos)} páginas de {p.pagina} B"))
+        if tempos:
+            ms.add(Measurement("eeprom_tempo_gravacao_ms", max(tempos), "ms", samples=tempos,
+                               limit_max=p.tempo_gravacao_ms,
+                               description="tempo até o ACK após gravar (resolução de uma "
+                                           "leitura SWD)"))
+        resumo = (f"0x{base:02X} em {p.periferico.name}: {len(passos)} páginas, "
+                  f"{2 * len(passos) * p.pagina} bytes gravados e conferidos")
+        if falhas or erros:
+            return self._fail(f"{erros} bytes errados; " + "; ".join(falhas) + " | " + resumo,
+                              measurements=ms)
+        return self._pass(resumo + f", gravação ≤ {max(tempos):.1f} ms", measurements=ms)
+
+
+# ── UART ↔ USB (ponte USB-serial, ex.: FT231X) ──────────────────────────────────
+
+SENTIDOS = ("MCU→USB e USB→MCU", "MCU→USB", "USB→MCU")
+_SYNC = b"\xA5\x5A"
+
+
+def pacotes(n: int, tamanho: int) -> bytes:
+    """n pacotes: A5 5A | seq (16 bits) | carga | CRC-16/CCITT (sobre cabeçalho + carga)."""
+    import binascii
+
+    out = bytearray()
+    for seq in range(n):
+        corpo = _SYNC + seq.to_bytes(2, "big") + bytes(
+            (seq * 13 + i * 7 + 0x3C) & 0xFF for i in range(tamanho - 6))
+        out += corpo + binascii.crc_hqx(corpo, 0xFFFF).to_bytes(2, "big")
+    return bytes(out)
+
+
+def contar_pacotes(dados: bytes, n: int, tamanho: int) -> tuple[int, int]:
+    """(bons, corrompidos): pacotes com CRC certo e com sincronismo mas CRC errado."""
+    import binascii
+
+    bons, ruins, i = set(), 0, 0
+    while (j := dados.find(_SYNC, i)) >= 0 and j + tamanho <= len(dados):
+        corpo, crc = dados[j:j + tamanho - 2], dados[j + tamanho - 2:j + tamanho]
+        seq = int.from_bytes(corpo[2:4], "big")
+        if binascii.crc_hqx(corpo, 0xFFFF).to_bytes(2, "big") == crc and seq < n:
+            bons.add(seq)
+            i = j + tamanho
+        else:
+            ruins += 1
+            i = j + 1
+    return len(bons), ruins
+
+
+def _find_ports(vid_pid: str, porta: str) -> list[str]:
+    """Portas COM candidatas: a informada, ou todas com o VID:PID."""
+    from serial.tools import list_ports
+
+    if porta.strip():
+        return [porta.strip()]
+    vid, pid = (int(x, 16) for x in vid_pid.split(":"))
+    return [i.device for i in list_ports.comports() if i.vid == vid and i.pid == pid]
+
+
+def _list_ports() -> str:
+    from serial.tools import list_ports
+
+    return ", ".join(f"{i.device} ({i.vid or 0:04X}:{i.pid or 0:04X})"
+                     for i in list_ports.comports()) or "nenhuma"
+
+
+def _open_port(port: str, baud: int):
+    import serial
+
+    return serial.Serial(port, baudrate=baud, timeout=0.02, write_timeout=10)
+
+
+class UartUsbPonte(BuiltinTest):
+    """UART do MCU ↔ ponte USB-serial ↔ PC: perda de pacotes e velocidade máxima.
+
+    O operador liga o cabo USB e confirma (ou pula). O PC acha a porta da ponte
+    pelo VID:PID; para cada baud o MCU transmite por DMA a partir da SRAM
+    (MCU→USB) e recebe por DMA na SRAM (USB→MCU) — a linha roda na velocidade
+    real, sem depender da latência do SWD. Cada pacote tem sequência e CRC.
+    """
+
+    name        = "UART ↔ USB — Ponte serial: perdas e velocidade máxima"
+    category    = "UART"
+    description = ("Pede ao operador para ligar o cabo USB da ponte serial; transmite pacotes "
+                   "com sequência e CRC nos dois sentidos (DMA no MCU, porta COM no PC) em vários "
+                   "baud rates; conta pacotes perdidos/corrompidos, erros da UART e mede a taxa "
+                   "efetiva.")
+    params = {
+        "periferico": Periph("UART ligado à ponte", ("UART",)),
+        "conectar":   Text("Instrução ao operador", "Conecte o cabo USB da ponte serial ao PC.",
+                           "ex.: Conecte o cabo USB no conector USB-C da placa"),
+        "vid_pid":    Text("VID:PID da ponte", "0403:6015", "FT231X = 0403:6015"),
+        "porta":      Text("Porta COM (vazio = procurar pelo VID:PID)", "", "ex.: COM7"),
+        "bauds":      Text("Baud rates", "115200, 921600, 1000000, 2000000, 3000000",
+                           "ex.: 115200, 921600, 3000000"),
+        "baud_requerido": Int("Baud exigido sem perdas", 921600, minimum=1200,
+                              maximum=12_000_000),
+        "pacotes":    Int("Pacotes por sentido", 64, minimum=1, maximum=4096),
+        "tamanho":    Int("Tamanho do pacote (bytes)", 256, minimum=8, maximum=1024),
+        "sentidos":   Choice("Sentidos", SENTIDOS),
+        "espera_usb_s": Float("Espera pela enumeração (s)", 10.0, minimum=1.0, maximum=60.0),
+    }
+
+    def _sram(self) -> int:
+        from core.board.config import get_active_board
+        try:
+            return get_active_board().sram_base
+        except Exception:
+            return 0x24000000
+
+    def _run(self, pal) -> TestResult:
+        import time
+
+        from tests_builtin.operator import ConfirmRequest, ask_confirm
+
+        p, per = self.p, self.p.periferico.name
+        try:
+            bauds = [int(float(x)) for x in p.bauds.replace(";", ",").split(",") if x.strip()]
+        except ValueError:
+            return self._fail(f"Baud rates inválidos: '{p.bauds}'")
+        if not bauds:
+            return self._fail("informe ao menos um baud rate")
+        if p.pacotes * p.tamanho > 0xFFFF:
+            return self._fail("pacotes x tamanho acima de 65535 bytes (limite do NDTR)")
+        ok = ask_confirm(ConfirmRequest(
+            f"{per}: ponte USB", f"{p.conectar} Depois clique em Continuar: o teste procura a "
+                                 f"porta {p.vid_pid} e transmite nos dois sentidos."))
+        if ok.skipped:
+            return self._skip(f"{per}: operador pulou o teste da ponte USB ({ok.note})")
+        ports, t0 = [], time.perf_counter()
+        while True:
+            ports = _find_ports(p.vid_pid, p.porta)
+            if ports or time.perf_counter() - t0 > p.espera_usb_s:
+                break
+            time.sleep(0.25)
+        if len(ports) > 1:
+            return self._fail(f"{len(ports)} pontes {p.vid_pid} conectadas ({', '.join(ports)}): "
+                              "deixe ligado só o cabo indicado na instrução ou informe a porta "
+                              "COM no parâmetro 'Porta COM'")
+        port = ports[0] if ports else None
+        if port is None:
+            return self._fail(f"ponte {p.vid_pid} não enumerou em {p.espera_usb_s:g} s (cabo, "
+                              "conector USB, resistores série, alimentação da ponte) | portas "
+                              f"vistas: {_list_ports()}")
+        return self._medir(pal, port, bauds)
+
+    def _medir(self, pal, port: str, bauds: list[int]) -> TestResult:
+        from hal.dma import write_bytes
+        from hal.uart import Uart
+
+        p, per = self.p, self.p.periferico.name
+        base = self._sram()
+        self._mem = {"tx": base + 0x10000, "rx": base + 0x20000}
+        self._dados = pacotes(p.pacotes, p.tamanho)
+        write_bytes(pal.mem, self._mem["tx"], self._dados)
+        sentidos = {"MCU→USB e USB→MCU": ("tx", "rx"), "MCU→USB": ("tx",),
+                    "USB→MCU": ("rx",)}[p.sentidos]
+        ms, passos, limpos, falhas = MeasurementSet(), [], [], []
+        with _PinosAf(pal, p.periferico, ("TX", "RX"), pull="pull-up"):
+            for baud in bauds:
+                limpo = True
+                with Uart(pal, per) as u:
+                    try:
+                        real = u.setup(baud)
+                    except ValueError as exc:
+                        passos.append([str(len(passos) + 1), f"{baud} baud", "", "—", str(exc)])
+                        continue
+                    ser = _open_port(port, baud)
+                    try:
+                        for sentido in sentidos:
+                            r = self._sentido(pal, ser, sentido, baud)
+                            rotulo = "MCU→USB" if sentido == "tx" else "USB→MCU"
+                            chave = rotulo.replace("→", "_")
+                            exigido = baud <= p.baud_requerido
+                            erros = ", ".join(r["erros"])
+                            ms.add(Measurement(
+                                f"uart_usb_perdidos_{chave}_{baud}", float(r["perdidos"]),
+                                "pacotes", limit_max=0.0 if exigido else None, nominal=0.0,
+                                description=f"{rotulo} a {real:.0f} baud: {r['bons']}/{p.pacotes} "
+                                            f"pacotes bons, {r['corr']} corrompidos"
+                                            + (f", erros UART: {erros}" if erros else "")))
+                            ms.add(Measurement(
+                                f"uart_usb_taxa_{chave}_{baud}", r["taxa"] / 1e3, "kB/s",
+                                nominal=real / 10 / 1e3,
+                                description=f"{rotulo}: taxa efetiva (linha 8N1: "
+                                            f"{real / 10 / 1e3:.1f} kB/s)"))
+                            if r["perdidos"] or r["corr"] or r["erros"]:
+                                limpo = False
+                                if exigido:
+                                    falhas.append(f"{rotulo} {baud}: {r['perdidos']} perdidos, "
+                                                  f"{r['corr']} corrompidos"
+                                                  + (f", {erros}" if erros else ""))
+                            passos.append([str(len(passos) + 1), f"{rotulo} {baud} baud",
+                                           f"{r['dt'] * 1000:.0f}",
+                                           f"{p.pacotes} pacotes de {p.tamanho} B "
+                                           f"a {real:.0f} baud",
+                                           f"{r['bons']} bons, {r['perdidos']} perdidos, "
+                                           f"{r['corr']} corrompidos, {r['taxa'] / 1e3:.1f} kB/s"
+                                           + (f", erros UART: {erros}" if erros else "")])
+                    finally:
+                        ser.close()
+                if limpo:
+                    limpos.append(baud)
+        self.audit["passos"] = passos
+        maximo = max(limpos, default=0)
+        ms.add(Measurement("uart_usb_baud_max", float(maximo), "baud",
+                           limit_min=float(p.baud_requerido), nominal=float(max(bauds)),
+                           description=f"maior baud sem perdas nem erros ({p.sentidos}) "
+                                       f"pela porta {port}"))
+        resumo = (f"{per} ↔ {port}: sem perdas até {maximo} baud" if maximo
+                  else f"{per} ↔ {port}: perdas em todos os baud rates")
+        if falhas or maximo < p.baud_requerido:
+            return self._fail("; ".join([*falhas, resumo]), measurements=ms)
+        return self._pass(resumo, measurements=ms)
+
+    def _sentido(self, pal, ser, sentido: str, baud: int) -> dict:
+        """Uma transferência de todos os pacotes num sentido; devolve contagens e taxa."""
+        import time
+
+        from hal.dma import DmaStream, read_bytes, request
+        from hal.uart import ST_FE, ST_NF, ST_ORE, ST_PE
+
+        p, per = self.p, self.p.periferico.name
+        n = len(self._dados)
+        prazo = n * 10 / baud * 3 + 1.0
+        cr3_bit = 1 << 7 if sentido == "tx" else 1 << 6               # DMAT / DMAR
+        dma = DmaStream(pal, "DMA1", 7, request(f"{per}_{'TX' if sentido == 'tx' else 'RX'}"))
+        dev = pal.device.peripheral(per)
+        t_ini = t_fim = None
+        try:
+            pal.write_reg(per, "ICR", ST_ORE | ST_NF | ST_FE | ST_PE)
+            pal.write_reg(per, "CR3", pal.read_reg(per, "CR3") | cr3_bit)
+            if sentido == "tx":
+                ser.reset_input_buffer()
+                dma.start_m2p(dev.address_of("TDR"), self._mem["tx"], n)
+                rec = bytearray()
+                fim = time.perf_counter() + prazo
+                while len(rec) < n and time.perf_counter() < fim:
+                    chunk = ser.read(4096)
+                    if chunk:
+                        t_fim = time.perf_counter()
+                        t_ini = t_ini or t_fim
+                        rec += chunk
+            else:
+                ser.reset_output_buffer()
+                dma.start_p2m(dev.address_of("RDR"), self._mem["rx"], n)
+                t_ini = time.perf_counter()
+                ser.write(self._dados)
+                dma.wait_done(prazo)
+                t_fim = time.perf_counter()
+                rec = read_bytes(pal.mem, self._mem["rx"], n - dma.remaining())
+            isr = pal.read_reg(per, "ISR")
+        finally:
+            dma.restore()
+            pal.write_reg(per, "CR3", pal.read_reg(per, "CR3") & ~cr3_bit)
+        erros = [nome for bit, nome in ((ST_ORE, "overrun"), (ST_FE, "framing"),
+                                        (ST_NF, "ruído"), (ST_PE, "paridade")) if isr & bit]
+        bons, corr = contar_pacotes(bytes(rec), p.pacotes, p.tamanho)
+        dt = (t_fim - t_ini) if t_ini and t_fim and t_fim > t_ini else 0.0
+        return {"bons": bons, "corr": corr, "perdidos": p.pacotes - bons, "erros": erros,
+                "dt": dt, "taxa": len(rec) / dt if dt else 0.0}
+
+
 # ── CAN ───────────────────────────────────────────────────────────────────────
 
 class CanLoopback(BuiltinTest):

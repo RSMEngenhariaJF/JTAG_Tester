@@ -1,6 +1,8 @@
-"""I2C mestre — varredura de endereços (quem responde com ACK).
+"""I2C mestre — varredura de endereços (quem responde com ACK) e transações.
 
 v2 (F7/H7/G0): CR2 com SADD/NBYTES/AUTOEND/START; NACKF/STOPF no ISR.
+    write(addr, dados) / read(addr, n) / write_read(addr, dados, n) com START
+    repetido — só v2 (I2cNackError se o escravo não reconhecer).
 v1 (F4): START → SB → endereço → ADDR (ACK) ou AF (NACK) → STOP.
 Clock: H7 usa HSI no kernel (TIMINGR calculado para ~100 kHz); F4 usa o PCLK1.
 """
@@ -8,6 +10,7 @@ Clock: H7 usa HSI no kernel (TIMINGR calculado para ~100 kHz); F4 usa o PCLK1.
 from __future__ import annotations
 
 import math
+import time
 
 from hal.common import (
     enable_clock,
@@ -21,9 +24,14 @@ from hal.common import (
 
 # v2
 V2_PE = 1 << 0
-V2_START, V2_STOP, V2_AUTOEND = 1 << 13, 1 << 14, 1 << 25
+V2_START, V2_STOP, V2_AUTOEND, V2_RD_WRN = 1 << 13, 1 << 14, 1 << 25, 1 << 10
+V2_TXIS, V2_RXNE, V2_TC = 1 << 1, 1 << 2, 1 << 6
 V2_NACKF, V2_STOPF, V2_BUSY = 1 << 4, 1 << 5, 1 << 15
 V2_ICR_ALL = 0x3F38
+
+
+class I2cNackError(RuntimeError):
+    """O escravo não reconheceu o endereço ou um byte (NACK)."""
 # v1
 V1_PE, V1_START, V1_STOP, V1_SWRST = 1 << 0, 1 << 8, 1 << 9, 1 << 15
 V1_SB, V1_ADDR, V1_AF = 1 << 0, 1 << 1, 1 << 10
@@ -107,6 +115,84 @@ class I2c:
         self.pal.write_reg(self.name, "CR1", self.pal.read_reg(self.name, "CR1") | V1_STOP)
         self.pal.write_reg(self.name, "SR1", sr1 & ~V1_AF)       # limpa AF
         return bool(sr1 & V1_ADDR)
+
+    # ── Transações (v2) ───────────────────────────────────────────────────
+
+    def _v2_only(self) -> None:
+        if not self.v2:
+            raise NotImplementedError(f"{self.name}: leitura/escrita implementadas só no I2C v2")
+
+    def _isr_wait(self, mask: int, what: str, timeout_s: float) -> int:
+        """Espera um bit do ISR; NACK ou STOP antes dele encerram a transação."""
+        p, n = self.pal, self.name
+        deadline = time.perf_counter() + timeout_s
+        while True:
+            isr = p.read_reg(n, "ISR")
+            if isr & mask:
+                return isr
+            if isr & V2_NACKF:
+                self._finish()
+                raise I2cNackError(f"{n}: NACK ({what})")
+            if time.perf_counter() > deadline:
+                self._finish()
+                raise TimeoutError(f"{n}: {what} não ocorreu (SCL/SDA presos?)")
+
+    def _finish(self) -> None:
+        p, n = self.pal, self.name
+        if not p.read_reg(n, "ISR") & V2_STOPF:
+            p.write_reg(n, "CR2", p.read_reg(n, "CR2") | V2_STOP)
+            deadline = time.perf_counter() + 0.05
+            while not p.read_reg(n, "ISR") & V2_STOPF and time.perf_counter() < deadline:
+                pass
+        p.write_reg(n, "ICR", V2_ICR_ALL)
+
+    def _start(self, addr: int, nbytes: int, read: bool, autoend: bool) -> None:
+        if not 0 < nbytes <= 255:
+            raise ValueError("NBYTES de 1 a 255 por transação")
+        self.pal.write_reg(self.name, "CR2", (addr & 0x7F) << 1 | read * V2_RD_WRN
+                           | nbytes << 16 | autoend * V2_AUTOEND | V2_START)
+
+    def _send(self, data: bytes, timeout_s: float) -> None:
+        for b in data:
+            self._isr_wait(V2_TXIS, "TXIS", timeout_s)
+            self.pal.write_reg(self.name, "TXDR", b)
+
+    def _receive(self, n: int, timeout_s: float) -> bytes:
+        out = bytearray()
+        for _ in range(n):
+            self._isr_wait(V2_RXNE, "RXNE", timeout_s)
+            out.append(self.pal.read_reg(self.name, "RXDR") & 0xFF)
+        return bytes(out)
+
+    def write(self, addr: int, data: bytes, timeout_s: float = 0.05) -> None:
+        self._v2_only()
+        self.pal.write_reg(self.name, "ICR", V2_ICR_ALL)
+        self._start(addr, len(data), read=False, autoend=True)
+        self._send(data, timeout_s)
+        self._isr_wait(V2_STOPF, "STOP", timeout_s)
+        self._finish()
+
+    def read(self, addr: int, n: int, timeout_s: float = 0.05) -> bytes:
+        self._v2_only()
+        self.pal.write_reg(self.name, "ICR", V2_ICR_ALL)
+        self._start(addr, n, read=True, autoend=True)
+        data = self._receive(n, timeout_s)
+        self._isr_wait(V2_STOPF, "STOP", timeout_s)
+        self._finish()
+        return data
+
+    def write_read(self, addr: int, data: bytes, n: int, timeout_s: float = 0.05) -> bytes:
+        """Escreve `data` (ex.: endereço interno) e lê `n` bytes com START repetido."""
+        self._v2_only()
+        self.pal.write_reg(self.name, "ICR", V2_ICR_ALL)
+        self._start(addr, len(data), read=False, autoend=False)
+        self._send(data, timeout_s)
+        self._isr_wait(V2_TC, "TC", timeout_s)
+        self._start(addr, n, read=True, autoend=True)
+        out = self._receive(n, timeout_s)
+        self._isr_wait(V2_STOPF, "STOP", timeout_s)
+        self._finish()
+        return out
 
     def scan(self, first: int = 0x08, last: int = 0x77) -> list[int]:
         return [a for a in range(first, last + 1) if self.probe(a)]
