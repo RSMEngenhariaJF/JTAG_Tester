@@ -17,10 +17,11 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
+from core import paths
 from core.board.config import BoardConfig
 
-# Diretório-padrão: src/boards/  (relativo a este arquivo em src/core/board/)
-_DEFAULT_BOARDS_DIR = Path(__file__).parents[2] / "boards"
+# Diretório-padrão: src/boards/ no repositório, <pasta do .exe>/boards empacotado
+_DEFAULT_BOARDS_DIR = paths.BOARDS_DIR
 
 
 def find_boards(boards_dir: Path | str | None = None) -> list[BoardConfig]:

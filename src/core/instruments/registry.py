@@ -13,9 +13,11 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, TYPE_CHECKING
+from typing import TYPE_CHECKING
 
+from core import paths
 from core.instruments.traceability import (
     CalibrationExpiredError,
     CalibrationStatus,
@@ -31,7 +33,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("core.instruments.registry")
 
-_DEFAULT_PATH = Path("instruments.json")
+_DEFAULT_PATH = paths.INSTRUMENTS_FILE      # raiz do repositório ou pasta do .exe
 
 
 class InstrumentRegistry:

@@ -15,6 +15,14 @@ Exemplo::
     wf = osc.get_waveform(1)
     edges = wf.edges(level_v=1.65)                    # → analyze_frequency(...)
     f = osc.measure("frequency", 1)
+
+    # estatística do próprio instrumento (média, mín, máx, desvio, nº de amostras)
+    st = osc.measure_statistics("rise_time", 1, count=200)
+    atraso = osc.measure("delay_rr", 1, 2)            # medidas entre dois canais
+
+Fontes: número do canal analógico (1..4) ou texto ("CH2", "D5", "MATH1"),
+quando o modelo aceitar. As funções além do básico são opcionais: um modelo
+que não as tenha levanta NotImplementedError.
 """
 
 from __future__ import annotations
@@ -26,9 +34,32 @@ from dataclasses import dataclass, field
 from core.instruments.traceability import InstrumentIdentity
 
 MEASUREMENTS: tuple[str, ...] = (
-    "frequency", "period", "vpp", "vmax", "vmin", "vavg", "vrms", "amplitude",
-    "rise_time", "fall_time", "pos_width", "neg_width", "duty", "overshoot",
+    # tempo
+    "frequency", "period", "rise_time", "fall_time", "pos_width", "neg_width", "duty",
+    "neg_duty", "t_vmax", "t_vmin",
+    # tensão
+    "vpp", "vmax", "vmin", "vtop", "vbase", "amplitude", "vupper", "vmid", "vlower",
+    "vavg", "vrms", "vrms_period", "variance", "overshoot", "preshoot",
+    # outras
+    "pos_slew_rate", "neg_slew_rate", "area", "area_period",
+    "pos_pulses", "neg_pulses", "rising_edges", "falling_edges",
+    # duas fontes (A, B): atraso e fase entre bordas (r = subida, f = descida)
+    "delay_rr", "delay_ff", "delay_rf", "delay_fr",
+    "phase_rr", "phase_ff", "phase_rf", "phase_fr",
 )
+TWO_SOURCE: frozenset[str] = frozenset(m for m in MEASUREMENTS if m[:6] in ("delay_", "phase_"))
+
+
+@dataclass(frozen=True)
+class MeasurementStats:
+    """Estatística de uma medida acumulada pelo instrumento."""
+
+    current:   float
+    average:   float
+    minimum:   float
+    maximum:   float
+    deviation: float
+    count:     int
 
 
 @dataclass
@@ -124,8 +155,30 @@ class Oscilloscope(ABC):
 
     # ── Resultados ───────────────────────────────────────────────────────
     @abstractmethod
-    def measure(self, item: str, ch: int) -> float:
-        """Medida automática do instrumento (ver MEASUREMENTS). NaN se inválida."""
+    def measure(self, item: str, ch: int | str, ch_b: int | str | None = None) -> float:
+        """Medida automática do instrumento (ver MEASUREMENTS). NaN se inválida.
+
+        ch_b é a fonte B das medidas de atraso e fase (TWO_SOURCE).
+        """
+
+    # ── Opcionais (implementados por modelo) ─────────────────────────────
+    def measure_statistics(self, item: str, ch: int | str, ch_b: int | str | None = None,
+                           *, count: int = 100, timeout_s: float = 10.0) -> MeasurementStats:
+        """Liga a estatística da medida, zera e espera `count` amostras."""
+        raise NotImplementedError(f"{type(self).__name__} não implementa measure_statistics")
+
+    def set_thresholds(self, upper: float, mid: float, lower: float, *, ch: int | str = 1,
+                       absolute: bool = False) -> None:
+        """Limiares das medidas de tempo: % da amplitude ou volts (absolute=True)."""
+        raise NotImplementedError(f"{type(self).__name__} não implementa set_thresholds")
+
+    def screenshot(self, fmt: str = "PNG") -> bytes:
+        """Imagem da tela do instrumento."""
+        raise NotImplementedError(f"{type(self).__name__} não implementa screenshot")
+
+    def errors(self) -> list[tuple[int, str]]:
+        """Esvazia e devolve a fila de erros SCPI ([] se não houver)."""
+        raise NotImplementedError(f"{type(self).__name__} não implementa errors")
 
     @abstractmethod
     def get_waveform(self, ch: int, *, raw: bool = False) -> Waveform:

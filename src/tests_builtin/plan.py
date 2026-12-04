@@ -11,11 +11,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from core import paths
 from tests_builtin.base import BuiltinTest, TestResult, TestStatus
 from tests_builtin.loader import PluginLoader
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-LIBRARY_DIR = REPO_ROOT / "TESTES_PLATAFORMA"
+REPO_ROOT = paths.ROOT
+LIBRARY_DIR = paths.TESTS_LIBRARY_DIR
 
 _cache: dict[Path, dict[str, type[BuiltinTest]]] = {}
 

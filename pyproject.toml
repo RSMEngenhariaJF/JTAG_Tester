@@ -67,6 +67,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "core.agent" = ["bin/*.bin"]   # stubs de RAM pré-compilados (stubs/build_stubs.py)
+"app.gui" = ["assets/*"]       # ícone da aplicação (tools/gerar_icone.py)
 
 # ─────────────────────────────────────────────────────────────
 # ruff

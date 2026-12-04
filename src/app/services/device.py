@@ -18,18 +18,18 @@ from __future__ import annotations
 
 import logging
 import time
-from pathlib import Path
 from typing import Any, NamedTuple
 
 from PySide6.QtCore import QObject, Signal
 
+from core import paths
 from core.board.config import BoardConfig
 from core.pal.access import PeripheralAccessLayer
 from core.svd.parser import parse
 from core.target import McuInfo, identify
 
-# Raiz do repositório (src/app/services/ → 3 níveis acima)
-_REPO_ROOT = Path(__file__).parents[3]
+# Raiz do repositório ou pasta do .exe (core/paths.py)
+_REPO_ROOT = paths.ROOT
 logger = logging.getLogger("app.services.device")
 
 

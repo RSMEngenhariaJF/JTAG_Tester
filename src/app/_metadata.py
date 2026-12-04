@@ -13,6 +13,8 @@ import sys
 from pathlib import Path
 from typing import Final
 
+from core import paths
+
 NAME: Final[str] = "Plataforma de Bring-up"
 PACKAGE_NAME: Final[str] = "bringup-platform"
 VERSION: Final[str] = "0.0.1"
@@ -30,15 +32,15 @@ LICENSE: Final[str] = "Proprietary — a definir"
 SPRINT: Final[str] = "Sprint 15 — Instrumentos, Plugins e Export"
 SPEC_VERSION: Final[str] = "v0.5"
 
-# Raiz do projeto quando rodando de checkout (src layout). Em binários
-# empacotados (PyInstaller) este caminho aponta para a pasta extraída,
-# que normalmente não conterá pyproject.toml — é assim que `is_dev_mode`
-# distingue dev de produção.
-PROJECT_ROOT: Final[Path] = Path(__file__).resolve().parents[2]
+# Raiz do projeto: checkout (src layout) ou, empacotado, a pasta do .exe — que
+# não tem pyproject.toml; é assim que `is_dev_mode` distingue dev de produção.
+PROJECT_ROOT: Final[Path] = paths.ROOT
 
 
 def git_commit_short() -> str | None:
     """Retorna o hash curto do commit atual, ou None se não houver Git/repo."""
+    if paths.FROZEN:                    # .exe: sem repositório (e sem abrir console do git)
+        return None
     try:
         out = subprocess.run(
             ["git", "-C", str(PROJECT_ROOT), "rev-parse", "--short", "HEAD"],

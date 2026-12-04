@@ -40,13 +40,16 @@ from __future__ import annotations
 import importlib.util
 import inspect
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
+
+from core import paths
 
 logger = logging.getLogger("core.macros")
 
-_MACROS_DIR = Path(__file__).parents[3] / "macros"
+_MACROS_DIR = paths.MACROS_DIR
 
 
 # ── MacroParam — parâmetro inspecionado ───────────────────────────────────────

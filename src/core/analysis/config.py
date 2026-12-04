@@ -36,7 +36,9 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-_CONFIGS_DIR = Path(__file__).parents[3] / "analysis_configs"
+from core import paths
+
+_CONFIGS_DIR = paths.ANALYSIS_CONFIGS_DIR
 
 
 # ── MetricConfig ──────────────────────────────────────────────────────────────

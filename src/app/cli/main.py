@@ -16,9 +16,9 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from pathlib import Path
 
 from app import __version__
+from core import paths
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -64,9 +64,9 @@ def _cmd_run(args: argparse.Namespace) -> int:
     from adapters.stlink.adiv5 import StLinkADIv5
     from core.pal.access import PeripheralAccessLayer
     from core.svd.parser import parse
-    from tests_builtin import STANDARD_SUITE, run_suite, summarize, TestStatus
+    from tests_builtin import STANDARD_SUITE, TestStatus, run_suite, summarize
 
-    svd_path = Path(__file__).parents[3] / "devices" / "stm32f446" / "STM32F446.svd"
+    svd_path = paths.DEVICES_DIR / "stm32f446" / "STM32F446.svd"
 
     print(f"Conectando a '{args.target}'...", flush=True)
     try:

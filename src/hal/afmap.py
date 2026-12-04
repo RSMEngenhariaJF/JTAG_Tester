@@ -18,9 +18,10 @@ from __future__ import annotations
 
 import json
 from functools import lru_cache
-from pathlib import Path
 
-DEVICES_DIR = Path(__file__).parents[2] / "devices"
+from core import paths
+
+DEVICES_DIR = paths.DEVICES_DIR
 
 
 @lru_cache(maxsize=8)

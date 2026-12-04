@@ -7,12 +7,13 @@ import logging
 import re
 from pathlib import Path
 
+from core import paths
 from core.project.config import ProjectConfig
 
 logger = logging.getLogger("core.project.loader")
 
-# Diretório-padrão: <raiz_do_projeto>/projects/  (absoluto, independente do CWD)
-_PROJECTS_DIR = Path(__file__).parents[3] / "projects"
+# Diretório-padrão: <raiz>/projects/ (repositório ou pasta do .exe; independe do CWD)
+_PROJECTS_DIR = paths.PROJECTS_DIR
 
 
 def find_projects(directory: Path = _PROJECTS_DIR) -> list[ProjectConfig]:

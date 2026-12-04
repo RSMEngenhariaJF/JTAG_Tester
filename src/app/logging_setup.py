@@ -23,9 +23,10 @@ from datetime import datetime
 from pathlib import Path
 
 from app._metadata import PROJECT_ROOT
+from core import paths
 
 LOG_DIR_NAME = "logs"
-PRIVADA_DIR = PROJECT_ROOT / "privada"
+PRIVADA_DIR = paths.PRIVADA_DIR
 DEV_LOG_DIR = PRIVADA_DIR / LOG_DIR_NAME
 
 # Quantos arquivos de log manter; mais antigos são apagados a cada inicialização.
