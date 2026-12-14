@@ -190,6 +190,18 @@ class MainWindow(QMainWindow):
         self._act_abort.triggered.connect(self._runner.abort)
         m_exec.addAction(self._act_abort)
 
+        m_tools = bar.addMenu("&Ferramentas")
+        act_trace = QAction("Analisador de trace (firmware)...", self)
+        act_trace.setShortcut(QKeySequence("Ctrl+T"))
+        act_trace.triggered.connect(self._open_trace_tool)
+        m_tools.addAction(act_trace)
+        m_tools.addSeparator()
+        act_sug = QAction("💡 Sugerir alteração...", self)
+        act_sug.triggered.connect(self._suggest)
+        m_tools.addAction(act_sug)
+        from app.gui.suggestion_dialog import suggestion_button
+        bar.setCornerWidget(suggestion_button(self, self._suggestion_context))
+
         m_view = bar.addMenu("E&xibir")
         act_logs = QAction("Logs...", self)
         act_logs.setShortcut(QKeySequence("Ctrl+L"))
@@ -200,6 +212,25 @@ class MainWindow(QMainWindow):
         act_sobre = QAction("Sobre...", self)
         act_sobre.triggered.connect(lambda: AboutDialog(self).exec())
         m_help.addAction(act_sobre)
+
+    def _open_trace_tool(self) -> None:
+        from app.gui.trace_tool import TraceToolWindow
+        tool = getattr(self, "_trace_tool", None)
+        if tool is None:
+            tool = TraceToolWindow(device=self._device)
+            self._trace_tool = tool
+        tool.show()
+        tool.raise_()
+        tool.activateWindow()
+
+    def _suggestion_context(self) -> str:
+        atual = getattr(self._detail, "current", "") if hasattr(self, "_detail") else ""
+        return f"Janela principal — {atual}" if atual else "Janela principal"
+
+    def _suggest(self) -> None:
+        from app.gui.suggestion_dialog import SuggestionDialog
+        if SuggestionDialog(self._suggestion_context(), self).exec():
+            self.statusBar().showMessage("Sugestão salva em sugestoes/sugestoes.md", 5000)
 
     def _build_central(self) -> None:
         splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -472,6 +503,8 @@ class MainWindow(QMainWindow):
         self._table.verticalHeader().setVisible(False)
         self._table.setAlternatingRowColors(False)
         self._table.itemSelectionChanged.connect(self._show_result_detail)
+        self._table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self._table.customContextMenuRequested.connect(self._results_menu)
 
         # Resultados em cima, detalhes do teste selecionado embaixo
         self._detail = TestDetailPanel()
@@ -1351,6 +1384,27 @@ class MainWindow(QMainWindow):
     # Estado dos botões
     # ------------------------------------------------------------------
 
+    def _results_menu(self, pos) -> None:
+        menu = QMenu(self._table)
+        act = menu.addAction("Limpar resultados")
+        act.setEnabled(not self._runner.is_running and self._table.rowCount() > 0)
+        act.triggered.connect(self._clear_results)
+        menu.exec(self._table.viewport().mapToGlobal(pos))
+
+    def _clear_results(self) -> None:
+        """Limpa a tabela e os resultados guardados (relatório volta a ficar vazio)."""
+        if self._runner.is_running:
+            return
+        self._table.setRowCount(0)
+        self._results_by_name.clear()
+        self._last_results = []
+        self._pass_count = self._fail_count = 0
+        self._progress.setValue(0)
+        self._detail.clear()
+        self._sb_suite.setText("Suite: —")
+        self._refresh_button_states()
+        self.statusBar().showMessage("Resultados limpos.", 3000)
+
     def _refresh_button_states(self) -> None:
         connected   = self._device.is_connected
         running     = self._runner.is_running
@@ -1397,6 +1451,9 @@ class MainWindow(QMainWindow):
         operator.set_handler(None)
         if self._runner.is_running:
             self._runner.abort()
+        tool = getattr(self, "_trace_tool", None)
+        if tool is not None:                       # para a captura antes de soltar a sonda
+            tool.close()
         if self._device.is_connected:
             self._device.disconnect()
         registry = InstrumentRegistry.instance()

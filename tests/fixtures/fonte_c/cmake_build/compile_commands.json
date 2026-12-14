@@ -1,0 +1,22 @@
+[
+  {
+    "directory": "..",
+    "arguments": ["arm-none-eabi-gcc", "-mcpu=cortex-m7", "-mthumb", "-mfpu=fpv5-d16",
+                  "-mfloat-abi=hard", "-DUSE_HAL_DRIVER", "-DSTM32H753xx",
+                  "-DAPP_BUFFER_LEN=2048", "-ICore/Inc", "-std=gnu11", "-Og", "-g3",
+                  "-Werror", "-MMD", "-MP", "-MF", "Core/Src/sensor.d",
+                  "-o", "Core/Src/sensor.o", "-c", "Core/Src/sensor.c"],
+    "file": "Core/Src/sensor.c",
+    "output": "Core/Src/sensor.o"
+  },
+  {
+    "directory": "..",
+    "command": "arm-none-eabi-gcc -mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard -DUSE_HAL_DRIVER -DSTM32H753xx -DAPP_BUFFER_LEN=2048 -I\"Core/Inc\" -std=gnu11 -Og -g3 -fstack-usage -o Core/Src/estado.o -c Core/Src/estado.c",
+    "file": "Core/Src/estado.c"
+  },
+  {
+    "directory": "..",
+    "command": "arm-none-eabi-gcc -mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard -DSTM32H753xx -std=gnu11 -Og -c Drivers/STM32H7xx_HAL_Driver/Src/hal_falso.c -o Drivers/STM32H7xx_HAL_Driver/Src/hal_falso.o",
+    "file": "Drivers/STM32H7xx_HAL_Driver/Src/hal_falso.c"
+  }
+]

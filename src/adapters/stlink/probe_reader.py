@@ -1,4 +1,4 @@
-"""StLinkApScanner — leitura de baixo nível via ST-Link, sem sessão de alvo.
+"""StLinkApScanner — leitura de baixo nível via ST-Link ou J-Link, sem sessão de alvo.
 
 Usado para identificar o MCU mesmo quando o núcleo não responde (low-power,
 travado, proteção). Não faz descoberta de núcleo nem halt: só lê o DPIDR,
@@ -15,6 +15,8 @@ Exemplo (STM32H7 — DBGMCU só é visível pela AP2 / APB-D)::
 from __future__ import annotations
 
 from typing import Any
+
+from adapters.pyocd_ap import RawApMem, ap_read
 
 _DP_CTRL_STAT: int = 0x04
 _PWRUP_REQ: int = 0x50000000   # CSYSPWRUPREQ | CDBGPWRUPREQ (IHI0031C §2.3.2)
@@ -39,7 +41,7 @@ class StLinkApScanner:
 
     Parâmetros
     ----------
-    uid : unique-ID do probe (None → primeiro ST-Link encontrado)
+    uid : unique-ID do probe (None → primeira sonda encontrada)
     """
 
     def __init__(self, uid: str | None = None) -> None:
@@ -62,7 +64,8 @@ class StLinkApScanner:
             blocking=False, unique_id=self._uid
         ) or []
         if not probes:
-            raise RuntimeError("Nenhum ST-Link encontrado — verifique o cabo USB.")
+            raise RuntimeError(
+                "Nenhuma sonda encontrada (ST-Link ou J-Link) — verifique o cabo USB.")
         probe = probes[0]
 
         # O StlinkProbe exige uma Session associada; ela não é aberta
@@ -76,13 +79,15 @@ class StLinkApScanner:
             probe.write_dp(_DP_CTRL_STAT, _PWRUP_REQ)
             for n in range(_MAX_APS):
                 try:
-                    idr = int(probe.read_ap((n << 24) | _AP_IDR))
+                    idr = ap_read(probe, n, _AP_IDR)
                 except Exception:
                     break
                 if idr == 0:
                     break
                 if (idr >> 13) & 0xF == _AP_IDR_CLASS_MEM:
                     mem = probe.get_memory_interface_for_ap(APv1Address(n))
+                    if mem is None:                 # J-Link: só a AP0 tem acesso nativo
+                        mem = RawApMem(probe, n)
                     self.mem_aps.append(_ApMemReader(n, mem))
         except Exception:
             self._close()

@@ -22,14 +22,14 @@ class DiscoveredInstrument:
         return InstrumentIdentity.parse(self.idn) if self.idn else None
 
     def suggested_name(self) -> str:
-        """Nome curto para o registro: osc / sa / modelo em minúsculas."""
-        from instruments.models import find_model
+        """Nome curto para o registro: osc / sa / fonte / gerador / modelo em minúsculas."""
+        from instruments.models import KINDS, find_model
 
         ident = self.identity
         if ident is None:
             return "instrumento"
-        for kind, short in (("oscilloscope", "osc"), ("spectrum", "sa")):
-            if find_model(kind, ident):
+        for kind, short in KINDS.items():
+            if find_model(kind, ident, allow_generic=False):
                 return short
         return re.sub(r"[^a-z0-9]+", "_", ident.model.lower()).strip("_") or "instrumento"
 

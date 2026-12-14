@@ -107,6 +107,8 @@ tr:hover td{background:rgba(255,255,255,.03);}
 .audit h4{font-size:.8rem;color:var(--muted);text-transform:uppercase;
           letter-spacing:.04em;margin:14px 0 4px;}
 .audit table{font-size:.8rem;} .audit td{padding:3px 8px;}
+.chart{margin:6px 0 10px;overflow-x:auto}
+.chart svg{max-width:100%;height:auto;border-radius:6px}
 pre.log{background:#0b1220;border:1px solid var(--border);border-radius:6px;padding:8px;
         font-family:var(--mono);font-size:.72rem;white-space:pre-wrap;max-height:420px;
         overflow:auto;color:#cbd5e1;}
@@ -349,7 +351,10 @@ class HtmlReport:
                  f"</span> {_esc(result.name)}</h3>\n"]
         for b in test_blocks(result):
             parts.append(f"<h4>{_esc(b.title)}</h4>\n")
-            if b.kind == "pre":
+            if b.kind == "chart":
+                from core.analysis.chart import svg
+                parts.append(f'<div class="chart">{svg(b.chart)}</div>\n')
+            elif b.kind == "pre":
                 parts.append(f'<pre class="log">{_esc(b.text)}</pre>\n')
             elif b.kind == "kv":
                 parts.append('<table class="kv">' + "".join(

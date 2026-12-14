@@ -272,6 +272,35 @@ class TestRunFlow:
         assert "PASS" in win._sb_suite.text()
 
 
+    def test_clear_results_menu(self, qtbot, win, device, runner, monkeypatch) -> None:
+        """Sugestão do usuário: botão direito na tabela -> "Limpar resultados"."""
+        from PySide6.QtCore import QPoint
+        from PySide6.QtWidgets import QMenu
+
+        self._connect(qtbot, win, device)
+        with qtbot.waitSignal(runner.suite_finished, timeout=3000):
+            win._btn_run.click()
+        assert win._table.rowCount() > 0 and win._btn_export.isEnabled()
+        import app.gui.main_window as mw
+
+        menus: list[list[tuple[str, bool]]] = []
+
+        class FakeMenu(QMenu):
+            def exec(self, *_a):
+                menus.append([(a.text(), a.isEnabled()) for a in self.actions()])
+                if self.actions()[0].isEnabled():
+                    self.actions()[0].trigger()
+
+        monkeypatch.setattr(mw, "QMenu", FakeMenu)
+        win._results_menu(QPoint(5, 5))
+        assert menus == [[("Limpar resultados", True)]]
+        assert win._table.rowCount() == 0
+        assert win._last_results == [] and win._progress.value() == 0
+        assert not win._btn_export.isEnabled()
+        win._results_menu(QPoint(5, 5))                  # tabela vazia: opção desabilitada
+        assert menus[-1] == [("Limpar resultados", False)]
+
+
 # ===========================================================================
 # Fechar janela
 # ===========================================================================

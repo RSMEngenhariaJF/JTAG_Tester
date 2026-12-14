@@ -44,6 +44,8 @@ dev = [
 hardware = [
     "pyftdi>=0.55",   # FT2232H via libusb — instalar driver com Zadig (Windows)
     "pyocd>=0.36",    # ST-Link / CMSIS-DAP via USB — sem driver adicional no Windows
+    "pyelftools>=0.29",  # leitura do .elf/DWARF (análise de firmware) — domínio público
+    "capstone>=5.0",  # desmontagem Thumb-2 (análise de concorrência) — BSD-3-Clause
     "pyvisa>=1.13",   # instrumentos SCPI (osciloscópio, analisador...) — VISA
     "pyvisa-py>=0.7", # backend VISA em Python puro (LAN/VXI-11/HiSLIP sem NI-VISA)
 ]

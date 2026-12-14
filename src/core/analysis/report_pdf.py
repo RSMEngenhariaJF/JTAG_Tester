@@ -326,7 +326,12 @@ class PdfReport:
                          f"</span>&nbsp; {_esc(r.name)}</h3>\n")
             for b in test_blocks(r):
                 parts.append(f"<h4>{_esc(b.title)}</h4>\n")
-                if b.kind == "pre":
+                if b.kind == "chart":
+                    from core.analysis.chart import png_data_uri
+                    uri = png_data_uri(b.chart)
+                    if uri:
+                        parts.append(f'<p><img src="{uri}" width="640"></p>\n')
+                elif b.kind == "pre":
                     parts.append(f"<pre>{_esc(b.text)}</pre>\n")
                 elif b.kind == "kv":
                     parts.append("<table>" + "".join(

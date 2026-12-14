@@ -33,5 +33,7 @@ MACROS_DIR: Final[Path] = ROOT / "macros"
 ANALYSIS_CONFIGS_DIR: Final[Path] = ROOT / "analysis_configs"
 PRIVADA_DIR: Final[Path] = ROOT / "privada"
 INSTRUMENTS_FILE: Final[Path] = ROOT / "instruments.json"
+# Evidências das execuções (CSV, logs, gravações): dado local, não versionado
+RESULTS_DIR: Final[Path] = ROOT / "resultados"
 # No repositório as placas ficam em src/boards; no pacote, em <pasta do .exe>/boards.
 BOARDS_DIR: Final[Path] = ROOT / "boards" if FROZEN else ROOT / "src" / "boards"

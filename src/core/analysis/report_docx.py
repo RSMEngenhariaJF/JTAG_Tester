@@ -312,7 +312,16 @@ class DocxReport:
                 h = doc.add_paragraph()
                 run = h.add_run(b.title)
                 run.bold, run.font.size = True, Pt(9.5)
-                if b.kind == "kv":
+                if b.kind == "chart":
+                    import io
+
+                    from docx.shared import Cm
+
+                    from core.analysis.chart import png
+                    data = png(b.chart)
+                    if data:
+                        doc.add_picture(io.BytesIO(data), width=Cm(16))
+                elif b.kind == "kv":
                     _kv_table(doc, b.rows)
                 elif b.kind == "pre":
                     p = doc.add_paragraph()

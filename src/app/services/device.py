@@ -35,6 +35,19 @@ logger = logging.getLogger("app.services.device")
 
 PROBE_STLINK  = "stlink"
 PROBE_FT2232H = "ft2232h"
+PROBE_JLINK   = "jlink"      # J-Link / J-Trace (SEGGER), via pyOCD + pylink
+
+# SEGGER JTAG/SWD Isolator: até 4 MHz (UM08010 e UM08021)
+ISOLATOR_MAX_KHZ = 4000
+
+
+def probe_frequency_hz(probe_settings: dict[str, Any] | None) -> int:
+    """Velocidade da sonda pelo projeto, limitada a 4 MHz quando há isolador (0 = padrão)."""
+    s = probe_settings or {}
+    khz = int(s.get("velocidade_khz", 0) or 0)
+    if s.get("isolador", "nenhum") not in ("", "nenhum"):
+        khz = min(khz or ISOLATOR_MAX_KHZ, ISOLATOR_MAX_KHZ)
+    return khz * 1000
 
 
 class ProbeInfo(NamedTuple):
@@ -48,7 +61,7 @@ class ProbeInfo(NamedTuple):
 
 
 class DeviceService(QObject):
-    """Gerencia ciclo de vida da conexão ST-Link e exposição do PAL."""
+    """Gerencia a conexão com a sonda (ST-Link, J-Link ou FT2232H) e expõe o PAL."""
 
     probe_connected    = Signal(str)   # descrição do probe (DPIDR incluído)
     probe_disconnected = Signal()
@@ -81,7 +94,7 @@ class DeviceService(QObject):
         board: BoardConfig,
         uid: str | None = None,
     ) -> None:
-        """Abre sessão ST-Link e inicializa o PAL para a placa fornecida.
+        """Abre sessão na sonda (ST-Link ou J-Link, pelo pyOCD) e inicializa o PAL da placa.
 
         É idempotente: se já conectado, retorna sem fazer nada.
         Emite ``probe_connected(descricao)`` em sucesso ou ``probe_error(msg)``
@@ -90,7 +103,7 @@ class DeviceService(QObject):
         Parâmetros
         ----------
         board : configuração da placa-alvo (determina SVD e target pyOCD)
-        uid   : unique_id do probe; None → usa o primeiro ST-Link encontrado
+        uid   : unique_id do probe; None → usa a primeira sonda encontrada
         """
         if self._adiv5 is not None:
             return
@@ -102,7 +115,11 @@ class DeviceService(QObject):
             svd = parse(svd_path)
 
             target = board.pyocd_target or board.target
-            adiv5 = StLinkADIv5(target=target, mode=board.connect_mode, uid=uid)
+            from core.project.config import get_active_project
+            project = get_active_project()
+            freq = probe_frequency_hz(getattr(project, "probe", None))
+            adiv5 = StLinkADIv5(target=target, mode=board.connect_mode, uid=uid,
+                                frequency_hz=freq)
             # No H7 a descoberta da ROM table às vezes falha logo após a sessão
             # anterior ("Invalid coresight component"); uma 2ª tentativa resolve.
             attempts = 3 if board.connect_mode == "under-reset" else 1
@@ -122,8 +139,10 @@ class DeviceService(QObject):
                 adiv5.resume()
             self._adiv5 = adiv5
             self._pal = PeripheralAccessLayer(adiv5, svd)
+            sonda = adiv5.probe_description or "ST-Link"
+            vel = f"  {freq // 1000} kHz" if freq else ""
             self.probe_connected.emit(
-                f"ST-Link  DPIDR=0x{dpidr:08X}  alvo={board.target}"
+                f"{sonda}  DPIDR=0x{dpidr:08X}  alvo={board.target}{vel}"
             )
         except Exception as exc:
             self.probe_error.emit(str(exc))
@@ -152,7 +171,7 @@ class DeviceService(QObject):
 
         Parâmetros
         ----------
-        probe : probe a usar; None → primeiro ST-Link encontrado
+        probe : probe a usar; None → primeira sonda encontrada
         """
         try:
             if self._adiv5 is not None:
@@ -187,7 +206,7 @@ class DeviceService(QObject):
 
     @staticmethod
     def list_probes() -> list[ProbeInfo]:
-        """Retorna ST-Link e FT2232H conectados (sem abrir sessão).
+        """Retorna ST-Link, J-Link e FT2232H conectados (sem abrir sessão).
 
         Retorna lista vazia se nenhum probe for encontrado ou se pyOCD /
         pyftdi não estiverem instalados.
@@ -196,13 +215,15 @@ class DeviceService(QObject):
         try:
             from pyocd.core.helpers import ConnectHelper  # type: ignore[import-untyped]
 
-            stlinks = ConnectHelper.get_all_connected_probes(blocking=False) or []
+            found = ConnectHelper.get_all_connected_probes(blocking=False) or []
             probes += [
                 ProbeInfo(
                     description=f"{p.vendor_name} {p.product_name}",
                     unique_id=p.unique_id,
+                    kind=PROBE_JLINK if "SEGGER" in str(p.vendor_name).upper()
+                    else PROBE_STLINK,
                 )
-                for p in stlinks
+                for p in found
             ]
         except Exception:
             pass

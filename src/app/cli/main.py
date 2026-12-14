@@ -131,7 +131,7 @@ def _cmd_list_probes() -> int:
 
     probes = DeviceService.list_probes()
     if not probes:
-        print("Nenhum ST-Link detectado.")
+        print("Nenhuma sonda detectada (ST-Link ou J-Link).")
         return 1
     for i, desc in enumerate(probes):
         print(f"  [{i}] {desc}")

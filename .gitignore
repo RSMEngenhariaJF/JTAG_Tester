@@ -1,6 +1,12 @@
 # Pasta privada — fora do escopo do repositório público
 privada/
 
+# Evidências geradas nas execuções (podem conter dados de P&D)
+resultados/
+
+# Sugestões de alteração anotadas no programa (podem citar projeto/placa)
+sugestoes/
+
 # Configuração local do Claude Code (por máquina, não versionar)
 .claude/
 
@@ -83,3 +89,7 @@ stubs/**/*.elf
 # Mapas de AF gerados do banco do STM32CubeMX (dados da ST) — gere com tools/gerar_af.py
 devices/*/af.json
 devices/*/package.json
+
+# FreeRTOS-Kernel baixado pelo firmware_demo/rtos/build.py (MIT; não versionado)
+firmware_demo/rtos/_kernel_download/
+firmware_demo/rtos/freertos_kernel/

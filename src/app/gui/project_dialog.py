@@ -95,6 +95,41 @@ class ProjectEditorDialog(QDialog):
         self._desc.setPlaceholderText("Descrição breve do produto")
         top.addRow("Descrição", self._desc)
 
+        # Firmware analisado pelos blocos de FIRMWARE (.elf com informação de debug)
+        fw_row = QWidget()
+        fw_lay = QHBoxLayout(fw_row)
+        fw_lay.setContentsMargins(0, 0, 0, 0)
+        self._elf = QLineEdit()
+        self._elf.setPlaceholderText("firmware.elf compilado com -g (opcional)")
+        btn_elf = QPushButton("…")
+        btn_elf.setFixedWidth(32)
+        btn_elf.setToolTip("Escolher o .elf do firmware")
+        btn_elf.clicked.connect(self._choose_elf)
+        fw_lay.addWidget(self._elf, stretch=1)
+        fw_lay.addWidget(btn_elf)
+        top.addRow("Firmware (.elf)", fw_row)
+
+        # Sonda: velocidade e isolador galvânico (SEGGER JTAG/SWD Isolator: até 4 MHz)
+        probe_row = QWidget()
+        probe_lay = QHBoxLayout(probe_row)
+        probe_lay.setContentsMargins(0, 0, 0, 0)
+        self._speed = QSpinBox()
+        self._speed.setRange(0, 50_000)
+        self._speed.setSingleStep(500)
+        self._speed.setSuffix(" kHz")
+        self._speed.setSpecialValueText("padrão da sonda")
+        self._isolator = QComboBox()
+        for label, key in (("sem isolador", "nenhum"), ("JTAG Isolator", "jtag"),
+                           ("SWD Isolator", "swd")):
+            self._isolator.addItem(label, userData=key)
+        self._isolator.setToolTip("Com isolador a velocidade fica limitada a 4 MHz; o SWD "
+                                  "Isolator não passa JTAG de 4 fios (boundary-scan)")
+        probe_lay.addWidget(QLabel("Velocidade"))
+        probe_lay.addWidget(self._speed)
+        probe_lay.addWidget(QLabel("Isolador"))
+        probe_lay.addWidget(self._isolator, stretch=1)
+        top.addRow("Sonda", probe_row)
+
         lay.addLayout(top)
 
         # ── Abas de detalhes ─────────────────────────────────────────────
@@ -384,10 +419,38 @@ class ProjectEditorDialog(QDialog):
 
     # ── Preenche formulário ao editar ─────────────────────────────────────
 
+    def _choose_elf(self) -> None:
+        from core import paths
+
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Selecionar o .elf do firmware", self._elf.text() or str(paths.ROOT),
+            "ELF (*.elf *.axf *.out);;Todos (*)")
+        if not path:
+            return
+        p = Path(path)
+        try:                                  # dentro do repositório: caminho relativo
+            path = p.resolve().relative_to(paths.ROOT).as_posix()
+        except ValueError:
+            pass
+        self._elf.setText(path)
+
+    def _probe_settings(self) -> dict:
+        d: dict = {}
+        if self._speed.value():
+            d["velocidade_khz"] = self._speed.value()
+        iso = self._isolator.currentData()
+        if iso and iso != "nenhum":
+            d["isolador"] = iso
+        return d
+
     def _populate(self, p: ProjectConfig) -> None:
         self._name.setText(p.name)
         self._code.setText(p.project_code)
         self._desc.setText(p.description)
+        self._elf.setText(p.firmware_elf)
+        self._speed.setValue(int(p.probe.get("velocidade_khz", 0) or 0))
+        idx = self._isolator.findData(p.probe.get("isolador", "nenhum"))
+        self._isolator.setCurrentIndex(max(idx, 0))
 
         def _key(name: str) -> str:
             return (name or "").strip().lower().replace("-", "_")
@@ -465,6 +528,8 @@ class ProjectEditorDialog(QDialog):
             analysis_config = self._original.analysis_config if self._original else "",
             clocks          = self._clocks,
             test_plan       = self._plan_editor.entries(),
+            firmware_elf    = self._elf.text().strip(),
+            probe           = self._probe_settings(),
         )
 
         try:

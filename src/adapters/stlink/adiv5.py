@@ -1,4 +1,8 @@
-"""StLinkADIv5 — adapter ADIv5 usando ST-Link via pyOCD.
+"""StLinkADIv5 — adapter ADIv5 sobre o pyOCD: ST-Link ou J-Link/J-Trace (SEGGER).
+
+O nome ficou por compatibilidade: a sonda é a escolhida pelo pyOCD (unique_id).
+Com J-Link, o pyOCD usa o pylink e a DLL do J-Link Software (instalação SEGGER);
+``jlink`` devolve a sessão pylink já aberta, para RTT/SWO/trace/corrente.
 
 Drop-in replacement para ADIv5(FT2232HTransport(...)) durante desenvolvimento.
 A interface pública é idêntica à classe ADIv5: init(), halt(), resume(),
@@ -19,6 +23,7 @@ Uso típico:
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 # STM32H7: DBGMCU pelo AP2 (APB de debug), acessível mesmo com o núcleo dormindo
@@ -34,19 +39,27 @@ def _h7_debug_in_low_power(probe: Any, session: Any) -> None:
     """
     from pyocd.probe.debug_probe import DebugProbe  # type: ignore[import-untyped]
 
+    from adapters.pyocd_ap import RawApMem, is_stlink
+
     probe.session = session
     probe.open()
     try:
         probe.connect(DebugProbe.Protocol.SWD)
         probe.read_dp(0x0)                          # DPIDR (sai do reset da linha)
         probe.write_dp(0x4, 0x50000000)             # CDBGPWRUPREQ | CSYSPWRUPREQ
-        link = probe._link
-        link.open_ap(2)
-        raw = link.read_mem32(_H7_DBGMCU_CR_AP2, 4, 2, 0)
-        cr = int.from_bytes(bytes(raw), "little")
-        if cr & _H7_DBGMCU_DEBUG_LP != _H7_DBGMCU_DEBUG_LP:
-            new = cr | _H7_DBGMCU_DEBUG_LP
-            link.write_mem32(_H7_DBGMCU_CR_AP2, list(new.to_bytes(4, "little")), 2, 0)
+        if is_stlink(probe):                        # caminho validado em bancada
+            link = probe._link
+            link.open_ap(2)
+            raw = link.read_mem32(_H7_DBGMCU_CR_AP2, 4, 2, 0)
+            cr = int.from_bytes(bytes(raw), "little")
+            if cr & _H7_DBGMCU_DEBUG_LP != _H7_DBGMCU_DEBUG_LP:
+                new = cr | _H7_DBGMCU_DEBUG_LP
+                link.write_mem32(_H7_DBGMCU_CR_AP2, list(new.to_bytes(4, "little")), 2, 0)
+        else:                                       # J-Link e outras: CSW/TAR/DRW na AP2
+            ap2 = RawApMem(probe, 2)
+            cr = ap2.read_mem32(_H7_DBGMCU_CR_AP2)
+            if cr & _H7_DBGMCU_DEBUG_LP != _H7_DBGMCU_DEBUG_LP:
+                ap2.write_mem32(_H7_DBGMCU_CR_AP2, cr | _H7_DBGMCU_DEBUG_LP)
     finally:
         probe.disconnect()
         probe.close()
@@ -59,7 +72,7 @@ class StLinkADIv5:
     ----------
     target : identificador do alvo pyOCD, ex. 'stm32f446re'
     mode   : modo de conexão — 'halt' | 'attach' | 'under-reset' | 'pre-reset'
-    uid    : unique-ID do probe (None → usa o primeiro ST-Link encontrado)
+    uid    : unique-ID do probe (None → usa a primeira sonda encontrada)
     """
 
     def __init__(
@@ -67,6 +80,7 @@ class StLinkADIv5:
         target: str = "stm32f446retx",
         mode: str = "halt",
         uid: str | None = None,
+        frequency_hz: int = 0,
     ) -> None:
         try:
             from pyocd.core.helpers import ConnectHelper  # type: ignore[import-untyped]
@@ -79,8 +93,10 @@ class StLinkADIv5:
         self._target_str = target
         self._mode = mode
         self._uid = uid
+        self._frequency = int(frequency_hz or 0)
         self._session: Any = None
         self._target: Any = None
+        self._apd: Any = None
 
     # ------------------------------------------------------------------
     # Context manager
@@ -111,11 +127,13 @@ class StLinkADIv5:
         }
         if self._uid:
             kwargs["unique_id"] = self._uid
+        if self._frequency:
+            kwargs["frequency"] = self._frequency
 
         session = self._ConnectHelper.session_with_chosen_probe(**kwargs)
         if session is None:
             raise RuntimeError(
-                "Nenhum ST-Link encontrado — conecte o cabo USB da placa."
+                "Nenhuma sonda encontrada (ST-Link ou J-Link) — conecte o cabo USB."
             )
         if self._is_h7:
             _h7_debug_in_low_power(session.probe, session)
@@ -132,6 +150,48 @@ class StLinkADIv5:
             finally:
                 self._session = None
                 self._target = None
+                self._apd = None
+
+    # ------------------------------------------------------------------
+    # Sonda em uso
+    # ------------------------------------------------------------------
+
+    @property
+    def probe(self) -> Any:
+        """DebugProbe do pyOCD da sessão aberta (None se fechada)."""
+        return self._session.probe if self._session is not None else None
+
+    @property
+    def probe_kind(self) -> str:
+        """"stlink", "jlink" ou o nome da classe da sonda do pyOCD."""
+        from adapters.pyocd_ap import is_jlink, is_stlink
+
+        p = self.probe
+        if p is None:
+            return ""
+        return "stlink" if is_stlink(p) else "jlink" if is_jlink(p) else type(p).__name__
+
+    @property
+    def probe_description(self) -> str:
+        p = self.probe
+        return f"{p.vendor_name} {p.product_name}".strip() if p is not None else ""
+
+    @property
+    def jlink(self) -> Any:
+        """Objeto pylink.JLink da sessão, se a sonda for J-Link/J-Trace; senão None."""
+        p = self.probe
+        link = getattr(p, "_link", None) if p is not None else None
+        return link if type(link).__name__ == "JLink" else None
+
+    @property
+    def system_debug_ap(self) -> Any:
+        """STM32H7: memória da AP2 (APB-D: DBGMCU, SWO, SWTF); None nos outros alvos."""
+        if not self._is_h7 or self.probe is None:
+            return None
+        if self._apd is None:
+            from adapters.pyocd_ap import ap_mem
+            self._apd = ap_mem(self.probe, 2)
+        return self._apd
 
     # ------------------------------------------------------------------
     # Inicialização — interface idêntica a ADIv5
@@ -189,6 +249,15 @@ class StLinkADIv5:
     def reset_system(self) -> None:
         assert self._target is not None
         self._target.reset()
+
+    def pulse_reset_pin(self, seconds: float = 0.02) -> None:
+        """Pulso no NRST pela sonda — igual a apertar o botão de reset (o núcleo
+        segue rodando e o DHCSR.S_RESET_ST fica em 1 para quem estiver vigiando)."""
+        assert self._session is not None
+        probe = self._session.probe
+        probe.assert_reset(True)
+        time.sleep(seconds)
+        probe.assert_reset(False)
 
     def reset_and_halt(self) -> None:
         """Reseta o chip e para o núcleo no vetor de reset (clocks no estado padrão)."""

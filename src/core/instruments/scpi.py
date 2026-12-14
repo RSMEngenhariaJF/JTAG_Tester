@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 INVALID_THRESHOLD: float = 9.9e37   # valor que os instrumentos devolvem para "medida inválida"
 
 
@@ -44,3 +46,18 @@ def to_float(text: str) -> float:
     """Converte resposta numérica SCPI; valores ≥ 9.9e37 (inválido) viram NaN."""
     value = float(text.strip())
     return float("nan") if abs(value) >= INVALID_THRESHOLD else value
+
+
+def read_error_queue(driver: Any, cmd: str = "SYST:ERR?", limit: int = 50) -> list[tuple[int, str]]:
+    """Lê e esvazia a fila de erros SCPI (``<código>,"<texto>"``). [] se não houver."""
+    out: list[tuple[int, str]] = []
+    for _ in range(limit):
+        code, _, msg = driver.query(cmd).strip().partition(",")
+        try:
+            n = int(code)
+        except ValueError:
+            break
+        if n == 0:
+            break
+        out.append((n, msg.strip().strip('"')))
+    return out

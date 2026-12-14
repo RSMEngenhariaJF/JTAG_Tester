@@ -191,6 +191,11 @@ class ProjectConfig:
     # Clock esperado do produto (importado do .ioc): "HSE", "SYSCLK", "CPU", "HCLK",
     # "APB1".."APB4", "TIM_APB1", "TIM_APB2" em Hz e "fonte" ("PLL1", "HSE"...)
     clocks:          dict                 = field(default_factory=dict)
+    # .elf do firmware analisado pelos blocos de FIRMWARE (caminho relativo à raiz
+    # do repositório/pasta do .exe, ou absoluto)
+    firmware_elf:    str                  = ""
+    # Sonda: {"velocidade_khz": 4000, "isolador": "nenhum" | "jtag" | "swd"}
+    probe:           dict                 = field(default_factory=dict)
 
     # ── Acesso por sinal ─────────────────────────────────────────────────
 
@@ -264,6 +269,10 @@ class ProjectConfig:
             d["test_plan"] = [e.to_dict() for e in self.test_plan]
         if self.clocks:
             d["clocks"] = self.clocks
+        if self.firmware_elf:
+            d["firmware_elf"] = self.firmware_elf
+        if self.probe:
+            d["probe"] = self.probe
         return d
 
     @classmethod
@@ -279,6 +288,8 @@ class ProjectConfig:
             analysis_config = d.get("analysis_config", ""),
             test_plan       = [TestPlanEntry.from_dict(e) for e in d.get("test_plan", [])],
             clocks          = d.get("clocks", {}),
+            firmware_elf    = d.get("firmware_elf", ""),
+            probe           = d.get("probe", {}),
         )
 
     # ── Importação / exportação CSV ───────────────────────────────────────

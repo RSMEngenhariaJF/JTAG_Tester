@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import html
 import inspect
+from typing import Any
 
 from PySide6.QtWidgets import QLabel, QTextBrowser, QVBoxLayout, QWidget
 
@@ -107,7 +108,19 @@ def result_html(result) -> str:
                  _e(m.limit_source or "—")] for m in ms]
         out.append(_table(["", "Métrica", "Valor", "Limite", "Margem", "Origem do limite"],
                           rows))
+    for i, g in enumerate(result_charts(result)):
+        out.append(f"<p><b>{_e(g.get('titulo', 'Gráfico'))}</b> "
+                   f"<a href='zoom:{i}'>(abrir com zoom)</a><br>"
+                   f"<a href='zoom:{i}'><img src='{CHART_URL}{i}' width='{CHART_W}'></a></p>")
     return "".join(out)
+
+
+CHART_URL, CHART_W = "grafico:", 680
+
+
+def result_charts(result: Any) -> list[dict[str, Any]]:
+    """Gráficos que o teste deixou em details["graficos"] (os mesmos do relatório)."""
+    return list((getattr(result, "details", None) or {}).get("graficos", []) or [])
 
 
 def entry_html(entry, project=None, result=None) -> str:
@@ -160,6 +173,18 @@ def result_name(entry) -> str:
 
 # ── Widget ───────────────────────────────────────────────────────────────────
 
+class _Browser(QTextBrowser):
+    """QTextBrowser que entrega as imagens dos gráficos do resultado (grafico:N)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.images: dict[str, object] = {}
+
+    def loadResource(self, kind: int, url: Any) -> Any:  # noqa: N802 — override do Qt
+        img = self.images.get(url.toString())
+        return img if img is not None else super().loadResource(kind, url)
+
+
 class TestDetailPanel(QWidget):
     __test__ = False
 
@@ -171,8 +196,11 @@ class TestDetailPanel(QWidget):
         self._title = QLabel("Detalhes do teste")
         self._title.setStyleSheet("font-weight: bold; font-size: 12px;")
         lay.addWidget(self._title)
-        self.browser = QTextBrowser()
+        self.browser = _Browser()
         self.browser.setOpenExternalLinks(False)
+        self.browser.setOpenLinks(False)
+        self.browser.anchorClicked.connect(self._on_link)
+        self._charts: list[dict[str, Any]] = []
         lay.addWidget(self.browser, stretch=1)
         self.clear()
 
@@ -183,8 +211,35 @@ class TestDetailPanel(QWidget):
 
     def show_entry(self, entry, project=None, result=None) -> None:
         self.current = result_name(entry)
+        self._load_charts(result)
         self.browser.setHtml(entry_html(entry, project, result))
 
     def show_result(self, result) -> None:
         self.current = result.name
+        self._load_charts(result)
         self.browser.setHtml(standalone_result_html(result))
+
+    def _on_link(self, url: Any) -> None:
+        text = url.toString()
+        if text.startswith("zoom:"):
+            k = int(text.removeprefix("zoom:") or -1)
+            if 0 <= k < len(self._charts):
+                from app.gui.chart_zoom import ChartZoomDialog
+                ChartZoomDialog(self._charts[k], self).exec()
+
+    def _load_charts(self, result: Any) -> None:
+        """Prepara as imagens dos gráficos (grafico:0, grafico:1...) para o navegador."""
+        self.browser.images = {}
+        self._charts = result_charts(result) if result is not None else []
+        if result is None:
+            return
+        from PySide6.QtGui import QImage
+
+        from core.analysis.chart import png
+        for i, g in enumerate(result_charts(result)):
+            img = QImage()
+            try:
+                img.loadFromData(png(g, width=CHART_W, scale=1.5))
+            except Exception:                              # gráfico ruim não derruba o painel
+                continue
+            self.browser.images[f"{CHART_URL}{i}"] = img
