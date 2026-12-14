@@ -255,12 +255,12 @@ def code_block(lines_with_tokens, caption=None):
         if isinstance(line, str):
             r = p.add_run(line if line else ' ')
             r.font.name  = 'Courier New'
-            r.font.size  = Pt(9)
+            r.font.size  = Pt(8.5)
             r.font.color.rgb = PRETO
         elif not line:
             r = p.add_run(' ')
             r.font.name = 'Courier New'
-            r.font.size = Pt(9)
+            r.font.size = Pt(8.5)
         else:
             for item in line:
                 if isinstance(item, tuple):
@@ -269,7 +269,7 @@ def code_block(lines_with_tokens, caption=None):
                     text, color = item, PRETO
                 r = p.add_run(text if text else ' ')
                 r.font.name  = 'Courier New'
-                r.font.size  = Pt(9)
+                r.font.size  = Pt(8.5)
                 r.font.color.rgb = color or PRETO
 
     doc.add_paragraph().paragraph_format.space_after = Pt(6)
@@ -287,6 +287,72 @@ CMT = lambda t: (t, RGBColor(0x00, 0x70, 0x00))   # verde — comentarios
 NUM = lambda t: (t, RGBColor(0x09, 0x86, 0x58))   # verde-azul — numeros
 DEF = lambda t: (t, RGBColor(0x1A, 0x5C, 0x86))   # azul — definicoes
 TXT = lambda t: (t, PRETO)                         # texto normal
+
+
+def _realce(texto):
+    """Colore código Python (palavras-chave, textos, números, comentários) para code_block."""
+    import io
+    import keyword
+    import tokenize
+    linhas = texto.split('\n')
+    cores = [[] for _ in linhas]          # por linha: (coluna_ini, coluna_fim, cor)
+    try:
+        toks = list(tokenize.generate_tokens(io.StringIO(texto + '\n').readline))
+    except (tokenize.TokenError, IndentationError, SyntaxError):
+        toks = []
+    prev = None
+    for t in toks:
+        cor = None
+        if t.type == tokenize.COMMENT:
+            cor = CMT('')[1]
+        elif t.type == tokenize.STRING or t.type in (getattr(tokenize, 'FSTRING_START', -1),
+                                                      getattr(tokenize, 'FSTRING_MIDDLE', -1),
+                                                      getattr(tokenize, 'FSTRING_END', -1)):
+            cor = STR('')[1]
+        elif t.type == tokenize.NUMBER:
+            cor = NUM('')[1]
+        elif t.type == tokenize.NAME and (keyword.iskeyword(t.string) or t.string in ('True', 'False', 'None')):
+            cor = KW('')[1]
+        elif t.type == tokenize.NAME and prev is not None and prev.string in ('def', 'class'):
+            cor = DEF('')[1]
+        if t.type not in (tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT):
+            prev = t
+        if cor is None:
+            continue
+        (l0, c0), (l1, c1) = t.start, t.end
+        for ln in range(l0, l1 + 1):
+            if ln - 1 >= len(linhas):
+                break
+            a = c0 if ln == l0 else 0
+            b = c1 if ln == l1 else len(linhas[ln - 1])
+            cores[ln - 1].append((a, b, cor))
+    if not toks:                          # não é Python (terminal, saída): só comentários '#'
+        for i, l in enumerate(linhas):
+            k = l.find('#')
+            if k >= 0 and (k == 0 or l[k - 1] == ' '):
+                cores[i].append((k, len(l), CMT('')[1]))
+    out = []
+    for l, cs in zip(linhas, cores):
+        if not cs:
+            out.append(l)
+            continue
+        partes, pos = [], 0
+        for a, b, cor in sorted(cs):
+            if a < pos:
+                continue
+            if a > pos:
+                partes.append((l[pos:a], PRETO))
+            partes.append((l[a:b], cor))
+            pos = b
+        if pos < len(l):
+            partes.append((l[pos:], PRETO))
+        out.append(partes)
+    return out
+
+
+def codigo(texto, caption=None):
+    """Exemplo de código escrito como texto simples, com cores automáticas."""
+    code_block(_realce(texto.strip('\n')), caption=caption)
 
 
 def table(headers, rows, widths=None, titulo=None):
@@ -467,7 +533,8 @@ r3.font.color.rgb = CINZA_TEXTO
 
 doc.add_paragraph()
 
-for line in ['Versao: Sprint 16', 'Alvo: STM32F446RE (NUCLEO-F446RE)',
+for line in ['Versão: Sprint 16 — atualizado em dezembro de 2026',
+             'Alvos: STM32F446RE (NUCLEO-F446RE) e STM32H753ZI (NUCLEO-H753ZI)',
              'Autor: Rafael Macedo', 'Email: rafael.macedoengenharia@gmail.com']:
     px = doc.add_paragraph()
     px.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -541,6 +608,8 @@ bullet('Medir a velocidade máxima de barramentos com um agente que roda na RAM 
 bullet('Usar osciloscópio e analisador de espectro nos testes, com rastreabilidade de calibração no relatório')
 bullet('Montar a suite com blocos reutilizáveis (UART, SPI, I2C, CAN, Ethernet, interrupções, GPIO) escolhendo pinos e periféricos no Plano de testes')
 bullet('Avaliar tolerâncias pelo perfil de critérios, com margem e origem de cada limite no relatório')
+bullet('Analisar o firmware rodando na placa pelo .elf: variáveis, estado do núcleo, carga de CPU, linha do tempo das interrupções, estouro de vetor/pilha, heap, RTOS e auditoria do binário (seção 17)')
+bullet('Ver o resultado de cada teste com gráficos e zoom, limpar a tabela com o botão direito e registrar sugestões de melhoria pelo próprio programa (seção 16)')
 
 quebra()
 
@@ -602,13 +671,14 @@ h2('A interface gráfica (GUI)')
 
 para(
     'Abra a plataforma com python run.py (ou pelo VS Code, configuração "Bring-up GUI"). '
-    'A janela tem um painel à esquerda, com três abas, e a tabela de resultados à direita. '
-    'A figura abaixo mostra a janela depois de uma execução completa da suite.',
+    'A janela tem um painel à esquerda, com três abas, e à direita a tabela de resultados com o '
+    'painel de detalhes embaixo. A figura abaixo foi capturada numa NUCLEO-H753ZI com o firmware '
+    'de demonstração gravado, depois de executar a suite completa (embutidos + plano do projeto).',
     space_after=6
 )
 
 figura('gui_visao_geral.png',
-       'Figura 1 — Janela principal após conectar e executar a suite (dados simulados)')
+       'Janela principal após conectar e executar a suite na NUCLEO-H753ZI (resultados reais)')
 
 table(
     ['Nº', 'Elemento', 'Para que serve'],
@@ -619,18 +689,25 @@ table(
         ['4', 'Abas', 'Projeto, Instrumentos (equipamentos de bancada, seção 13) e Testes (suite, plugins e macros)'],
         ['5', 'Resultados', 'Uma linha por teste: verde = PASS, vermelho = FAIL, com tempo e mensagem'],
         ['6', 'Relatório / Exportar PDF / Exportar', 'Relatório HTML, Word ou PDF / PDF direto / resultados em JSON ou CSV. A janela de salvar abre na última pasta usada'],
-        ['7', 'Executar Suite [F5]', 'Roda os testes embutidos e os plugins carregados'],
-        ['8', 'Barra de status', 'Projeto ativo, probe conectado e placar da suite (ex.: 7/8 PASS 1 FAIL)'],
+        ['7', 'Executar Suite [F5]', 'Roda os testes embutidos, o plano de testes do projeto e os plugins carregados'],
+        ['8', 'Barra de status', 'Projeto ativo, probe conectado, placar da suite (ex.: 16/23 PASS 5 FAIL 2 SKIP) e contador de logs'],
+        ['9', 'Menu Ferramentas', 'Analisador de trace (linha do tempo do firmware pelo SWO, seção 17.4) e Sugerir alteração'],
+        ['10', 'Sugerir alteração', 'Anota uma sugestão de melhoria do programa, com a tela de onde foi feita (seção 16.5)'],
     ],
     widths=[1.2, 4.3, 10.5],
-    titulo='Elementos da janela principal (Figura 2)',
+    titulo='Elementos da janela principal',
 )
 
 box(
-    'As capturas de tela foram geradas pelo DOC/_gerar_capturas.py, que abre a GUI\n'
-    'com probe e resultados simulados. Os valores (DEV_ID, mensagens, tempos) são ilustrativos;\n'
-    'no hardware real os textos seguem o mesmo formato.\n'
-    'O diagrama de camadas (Figura 1) é gerado pelo DOC/_gerar_diagramas.py.',
+    'As capturas de tela são geradas pelo DOC/_gerar_capturas.py com a NUCLEO-H753ZI\n'
+    'ligada pelo ST-Link V3 e o firmware firmware_demo/demo.hex gravado: conexão, MCU,\n'
+    'resultados, logs, gráficos e Analisador de trace são medidos na placa (dez/2026).\n'
+    'Os FAIL da figura também são reais: Clocks e Button da suite embutida (o demo não liga\n'
+    'os clocks de GPIOB/C/E e deixa PC13 em modo analógico, o estado de reset), USART3 a\n'
+    '2 Mbaud com 1 byte divergente e os defeitos que o firmware de demonstração tem de\n'
+    'propósito (seção 17).\n'
+    'Ficam com dados de exemplo o .ioc importado e os instrumentos (sem aparelho na bancada).\n'
+    'Os diagramas são gerados pelo DOC/_gerar_diagramas.py.',
     fill='E8F4F8',
     title='  Sobre as figuras',
     title_color=AZUL_MEDIO
@@ -709,66 +786,69 @@ para(
     space_after=6
 )
 
-code_block([
-    [CMT('# src/boards/minha_placa.py'), TXT('')],
-    [KW('from '), TXT('core.board.config '), KW('import '), TXT('BoardConfig, PinConfig, UsartConfig, SpiConfig')],
-    [''],
-    [TXT('BOARD = BoardConfig(')],
-    [TXT('    '), CMT('# Identificação')],
-    [TXT('    project_code = '), STR('"2180.0720.00"'), TXT(',      '), CMT('# código do projeto')],
-    [TXT('    name         = '), STR('"Minha Placa XYZ"'), TXT(',')],
-    [''],
-    [TXT('    '), CMT('# Conexão pyOCD')],
-    [TXT('    target   = '), STR('"stm32l476rgtx"'), TXT(',')],
-    [TXT('    svd_path = '), STR('"devices/stm32l476/STM32L476.svd"'), TXT(',')],
-    [''],
-    [TXT('    '), CMT('# Chip identity')],
-    [TXT('    dbgmcu_idcode_addr = '), NUM('0xE0042000'), TXT(',')],
-    [TXT('    expected_dev_id    = '), NUM('0x415'), TXT(',       '), CMT('# STM32L476')],
-    [''],
-    [TXT('    '), CMT('# SRAM')],
-    [TXT('    sram_base = '), NUM('0x20000000'), TXT(',')],
-    [''],
-    [TXT('    '), CMT('# LED (pino de saída de status)')],
-    [TXT('    led_port        = '), STR('"GPIOB"'), TXT(',')],
-    [TXT('    led_pin         = '), NUM('7'), TXT(',')],
-    [TXT('    led_clock_reg   = '), STR('"AHB2ENR"'), TXT(',      '), CMT('# L4 usa AHB2')],
-    [TXT('    led_clock_field = '), STR('"GPIOBEN"'), TXT(',')],
-    [''],
-    [TXT('    '), CMT('# Botão de usuário')],
-    [TXT('    btn_port        = '), STR('"GPIOC"'), TXT(',')],
-    [TXT('    btn_pin         = '), NUM('13'), TXT(',')],
-    [TXT('    btn_clock_reg   = '), STR('"AHB2ENR"'), TXT(',')],
-    [TXT('    btn_clock_field = '), STR('"GPIOCEN"'), TXT(',')],
-    [TXT('    btn_active_low  = '), KW('True'), TXT(',')],
-    [''],
-    [TXT('    '), CMT('# Clocks que devem estar habilitados pelo firmware')],
-    [TXT('    required_clocks = (')],
-    [TXT('        ('), STR('"AHB2ENR"'), TXT(', '), STR('"GPIOBEN"'), TXT(', '), STR('"GPIOB"'), TXT('),')],
-    [TXT('        ('), STR('"AHB2ENR"'), TXT(', '), STR('"GPIOCEN"'), TXT(', '), STR('"GPIOC"'), TXT('),')],
-    [TXT('    ),')],
-    [''],
-    [TXT('    '), CMT('# USART para loopback')],
-    [TXT('    usart = UsartConfig(')],
-    [TXT('        n            = '), NUM('1'), TXT(',')],
-    [TXT('        tx           = PinConfig(port='), STR('"GPIOA"'), TXT(', pin='), NUM('9'), TXT(',  af='), NUM('7'), TXT('),')],
-    [TXT('        rx           = PinConfig(port='), STR('"GPIOA"'), TXT(', pin='), NUM('10'), TXT(', af='), NUM('7'), TXT('),')],
-    [TXT('        clock_reg    = '), STR('"APB2ENR"'), TXT(',')],
-    [TXT('        clock_field  = '), STR('"USART1EN"'), TXT(',')],
-    [TXT('        loopback_baud = '), NUM('9600'), TXT(',')],
-    [TXT('    ),')],
-    [''],
-    [TXT('    '), CMT('# SPI para loopback')],
-    [TXT('    spi = SpiConfig(')],
-    [TXT('        n           = '), NUM('1'), TXT(',')],
-    [TXT('        sck         = PinConfig(port='), STR('"GPIOA"'), TXT(', pin='), NUM('5'), TXT(', af='), NUM('5'), TXT('),')],
-    [TXT('        miso        = PinConfig(port='), STR('"GPIOA"'), TXT(', pin='), NUM('6'), TXT(', af='), NUM('5'), TXT('),')],
-    [TXT('        mosi        = PinConfig(port='), STR('"GPIOA"'), TXT(', pin='), NUM('7'), TXT(', af='), NUM('5'), TXT('),')],
-    [TXT('        clock_reg   = '), STR('"APB2ENR"'), TXT(',')],
-    [TXT('        clock_field = '), STR('"SPI1EN"'), TXT(',')],
-    [TXT('    ),')],
-    [TXT(')')],
-], caption='src/boards/minha_placa.py — template completo')
+codigo(r'''
+# src/boards/minha_placa.py — descreve UMA placa; os testes leem daqui, sem nada
+# fixo
+from core.board.config import BoardConfig, PinConfig, UsartConfig, SpiConfig
+
+BOARD = BoardConfig(              # a GUI acha esta variável BOARD sozinha
+    # Identificação (vai para o relatório e para o nome dos arquivos)
+    project_code = "2180.0720.00",      # código do projeto no Instituto
+    name         = "Minha Placa XYZ",   # nome mostrado na GUI
+
+    # Conexão pelo pyOCD
+    target   = "stm32l476rgtx",                    # nome do chip para o pyOCD
+    svd_path = "devices/stm32l476/STM32L476.svd",  # mapa de registradores do chip
+
+    # Identidade do chip (para conferir se o chip na bancada é o certo)
+    dbgmcu_idcode_addr = 0xE0042000,    # endereço do registrador de ID
+    expected_dev_id    = 0x415,         # ID esperado: 0x415 = STM32L476
+
+    # SRAM: onde o teste de memória escreve e lê de volta
+    sram_base = 0x20000000,
+
+    # LED de status: em que porta/pino está e qual bit liga o clock dele
+    led_port        = "GPIOB",
+    led_pin         = 7,                # pino PB7
+    # registrador de clock (na família L4 é AHB2)
+    led_clock_reg   = "AHB2ENR",
+    led_clock_field = "GPIOBEN",        # bit que liga o clock da porta B
+
+    # Botão de usuário
+    btn_port        = "GPIOC",
+    btn_pin         = 13,               # pino PC13
+    btn_clock_reg   = "AHB2ENR",
+    btn_clock_field = "GPIOCEN",
+    btn_active_low  = True,             # pressionado = 0 (botão liga o pino ao GND)
+
+    # Clocks que o firmware precisa ter ligado: (registrador, bit, nome no
+    # relatório)
+    required_clocks = (
+        ("AHB2ENR", "GPIOBEN", "GPIOB"),
+        ("AHB2ENR", "GPIOCEN", "GPIOC"),
+    ),
+
+    # USART usada no teste de loopback (TX ligado ao RX por um fio)
+    usart = UsartConfig(
+        n            = 1,                                   # USART1
+        tx           = PinConfig(port="GPIOA", pin=9,  af=7),  # PA9, AF7
+        rx           = PinConfig(port="GPIOA", pin=10, af=7),  # PA10, AF7
+        clock_reg    = "APB2ENR",                           # clock da USART1
+        clock_field  = "USART1EN",
+        loopback_baud = 9600,                               # velocidade do teste
+    ),
+
+    # SPI usada no teste de loopback (MOSI ligado ao MISO por um fio)
+    spi = SpiConfig(
+        n           = 1,                                    # SPI1
+        sck         = PinConfig(port="GPIOA", pin=5, af=5), # relógio
+        miso        = PinConfig(port="GPIOA", pin=6, af=5), # dado que chega
+        mosi        = PinConfig(port="GPIOA", pin=7, af=5), # dado que sai
+        clock_reg   = "APB2ENR",
+        clock_field = "SPI1EN",
+    ),
+)
+''', caption='src/boards/minha_placa.py — template completo')
 
 h2('3.4 Usar get_active_board() nos seus testes')
 
@@ -779,25 +859,27 @@ para(
     space_after=6
 )
 
-code_block([
-    [KW('from '), TXT('tests_builtin.base '), KW('import '), TXT('BuiltinTest, TestResult')],
-    [''],
-    [KW('class '), DEF('MeuTestePortavel'), TXT('(BuiltinTest):')],
-    [TXT('    name = '), STR('"Meu Teste"')],
-    [''],
-    [KW('    def '), DEF('_run'), TXT('(self, pal) -> TestResult:')],
-    [TXT('        '), CMT('# Sempre dentro de _run(), nunca no __init__')],
-    [KW('        from '), TXT('core.board.config '), KW('import '), TXT('get_active_board')],
-    [TXT('        cfg = get_active_board()')],
-    [''],
-    [TXT('        '), CMT('# Agora use os campos do BoardConfig')],
-    [TXT('        pal.modify_field('), STR('"RCC"'), TXT(', cfg.led_clock_reg, cfg.led_clock_field, '), NUM('1'), TXT(')')],
-    [TXT('        nivel = pal.read_field(cfg.led_port, '), STR('"ODR"'), TXT(', f'), STR('"ODR{cfg.led_pin}"'), TXT(')')],
-    [''],
-    [KW('        if '), TXT('nivel == '), NUM('1'), TXT(':')],
-    [KW('            return '), TXT('self._pass('), STR('"LED ON"'), TXT(')')],
-    [KW('        return '), TXT('self._fail('), STR('"LED não subiu"'), TXT(')')],
-], caption='Usando get_active_board() para portabilidade')
+codigo(r'''
+from tests_builtin.base import BuiltinTest, TestResult
+
+class MeuTestePortavel(BuiltinTest):     # todo teste herda de BuiltinTest
+    name = "Meu Teste"                   # nome que aparece na tabela de resultados
+
+    # _run é o método que você escreve; pal = acesso aos registradores do chip
+    def _run(self, pal) -> TestResult:
+        # Pergunte a placa sempre aqui dentro (a placa escolhida na GUI pode mudar)
+        from core.board.config import get_active_board
+        cfg = get_active_board()         # dados da placa selecionada (BoardConfig)
+
+        # Liga o clock da porta do LED: sem clock, a porta não responde
+        pal.modify_field("RCC", cfg.led_clock_reg, cfg.led_clock_field, 1)
+        # Lê o bit do pino do LED no registrador ODR (o que a saída está mandando)
+        nivel = pal.read_field(cfg.led_port, "ODR", f"ODR{cfg.led_pin}")
+
+        if nivel == 1:                           # 1 = saída em nível alto
+            return self._pass("LED ON")          # resultado verde (PASS)
+        return self._fail("LED não subiu")       # resultado vermelho (FAIL)
+''', caption='Usando get_active_board() para portabilidade')
 
 box(
     'Para trocar de placa: basta selecionar outro item no ComboBox "Projeto" na GUI.\n'
@@ -823,18 +905,17 @@ bullet('Leia o resultado abaixo dos botões: família, núcleo, DEV_ID/REV_ID e 
 bullet('Se o chip não for o da placa do projeto, aparece um aviso em laranja com o DEV_ID esperado')
 
 figuras_lado([
-    ('gui_mcu_confere.png', 'Figura 2 — Chip confere com a placa do projeto'),
-    ('gui_mcu_nao_confere.png', 'Figura 3 — Chip diferente (STM32H7): aviso em laranja'),
+    ('gui_mcu_confere.png', 'NUCLEO-H753ZI com o projeto da H753: chip confere'),
+    ('gui_mcu_nao_confere.png', 'Mesma placa com o projeto da NUCLEO-F446RE: aviso em laranja'),
 ])
 
-code(
-    'MCU: STM32H74x/H75x\n'
-    'DEV_ID=0x450  REV_ID=0x2003\n'
-    'DPIDR=0x6BA02477\n'
-    '! Não confere com a placa do projeto (NUCLEO-F446RE):\n'
-    '  esperado DEV_ID 0x421 (STM32F446)',
-    caption='Exemplo real: STLINK-V3 ligado a uma placa com STM32H7, projeto da NUCLEO-F446RE'
-)
+codigo(r'''
+MCU: STM32H74x/H75x
+DEV_ID=0x450  REV_ID=0x2003
+DPIDR=0x6BA02477
+! Não confere com a placa do projeto (NUCLEO-F446RE):
+  esperado DEV_ID 0x421 (STM32F446)
+''', caption='Exemplo real: STLINK-V3 ligado a uma placa com STM32H7, projeto da NUCLEO-F446RE')
 
 h3('O que é lido')
 table(
@@ -857,15 +938,17 @@ para(
     'baixo consumo, travado), situação em que o pyOCD retorna "No cores were discovered".'
 )
 
-code_block([
-    [KW('from '), TXT('core.target '), KW('import '), TXT('identify')],
-    '',
-    [KW('def '), DEF('_run'), TXT('(self, pal) -> TestResult:')],
-    [TXT('    info = identify(pal.mem, dpidr='), NUM('0'), TXT(')   '), CMT('# dpidr só aparece no resumo')],
-    [KW('    if '), TXT('info.family '), KW('is None'), TXT(':')],
-    [KW('        return '), TXT('self._skip('), STR('"Chip fora da tabela STM32"'), TXT(')')],
-    [KW('    return '), TXT('self._pass(info.family, measured=info.dev_id)')],
-], caption='Usando a identificação dentro de um teste')
+codigo(r'''
+from core.target import identify    # função que reconhece o chip pelo ID
+
+def _run(self, pal) -> TestResult:
+    # Lê os registradores de identificação (sem parar o firmware)
+    info = identify(pal.mem, dpidr=0)   # dpidr só aparece no resumo
+    if info.family is None:             # ID desconhecido: não dá para concluir
+        return self._skip("Chip fora da tabela STM32")    # SKIP = não executado
+    # family = nome da família (ex.: STM32F446); measured vai para o relatório
+    return self._pass(info.family, measured=info.dev_id)
+''', caption='Usando a identificação dentro de um teste')
 
 box(
     'A tabela DEV_ID -> família fica em src/core/target/identify.py e deve ser conferida\n'
@@ -922,12 +1005,14 @@ para(
     'Se não existir, o projeto fica com a placa selecionada no formulário e a janela avisa.'
 )
 
-code_block([
-    [KW('from '), TXT('core.project.config '), KW('import '), TXT('get_active_project')],
-    '',
-    [TXT('tx = get_active_project().pin('), STR('"usart2_tx"'), TXT(')   '), CMT('# GPIOD.5, USART2 TX')],
-    [TXT('uart = UsartInstrument(tx.peripheral.name, pal)')],
-], caption='Usando um sinal importado dentro de um teste')
+codigo(r'''
+from core.project.config import get_active_project
+
+# Busca no projeto o sinal pelo nome que veio do .ioc (não pelo pino)
+tx = get_active_project().pin("usart2_tx")   # aqui: GPIOD.5, função USART2 TX
+# Usa o periférico ligado a esse pino (USART2) sem escrever "USART2" no teste
+uart = UsartInstrument(tx.peripheral.name, pal)
+''', caption='Usando um sinal importado dentro de um teste')
 
 box(
     'O .ioc não informa se um sinal é ativo em nível baixo: a coluna "Ativo baixo"\n'
@@ -998,34 +1083,41 @@ para(
     space_after=6
 )
 
-code_block([
-    [KW('from '), TXT('tests_builtin.base '), KW('import '), TXT('BuiltinTest, TestResult')],
-    [''],
-    [KW('class '), DEF('TestePortavel'), TXT('(BuiltinTest):')],
-    [TXT('    name        = '), STR('"Teste do LED"')],
-    [TXT('    description = '), STR('"Verifica o LED da placa ativa — portável entre placas"')],
-    [''],
-    [KW('    def '), DEF('_run'), TXT('(self, pal) -> TestResult:')],
-    [TXT('        '), CMT('# 1. Obtém a configuração da placa selecionada na GUI')],
-    [KW('        from '), TXT('core.board.config '), KW('import '), TXT('get_active_board')],
-    [TXT('        cfg = get_active_board()')],
-    [''],
-    [TXT('        '), CMT('# 2. Usa os campos — funciona para qualquer placa')],
-    [TXT('        pal.modify_field('), STR('"RCC"'), TXT(', cfg.led_clock_reg, cfg.led_clock_field, '), NUM('1'), TXT(')')],
-    [TXT('        orig = pal.read_field(cfg.led_port, '), STR('"MODER"'), TXT(', f'), STR('"MODER{cfg.led_pin}"'), TXT(')')],
-    [''],
-    [KW('        try'), TXT(':')],
-    [TXT('            pal.modify_field(cfg.led_port, '), STR('"MODER"'), TXT(', f'), STR('"MODER{cfg.led_pin}"'), TXT(', '), NUM('0b01'), TXT(')')],
-    [TXT('            pal.write_reg(cfg.led_port, '), STR('"BSRR"'), TXT(', '), NUM('1'), TXT(' << cfg.led_pin)')],
-    [TXT('            nivel = pal.read_field(cfg.led_port, '), STR('"ODR"'), TXT(', f'), STR('"ODR{cfg.led_pin}"'), TXT(')')],
-    [''],
-    [KW('            if '), TXT('nivel == '), NUM('1'), TXT(':')],
-    [KW('                return '), TXT('self._pass('), STR('"LED ON: OK"'), TXT(', measured=nivel, expected='), NUM('1'), TXT(')')],
-    [KW('            return '), TXT('self._fail('), STR('"LED não subiu"'), TXT(', measured=nivel, expected='), NUM('1'), TXT(')')],
-    [''],
-    [KW('        finally'), TXT(':')],
-    [TXT('            pal.modify_field(cfg.led_port, '), STR('"MODER"'), TXT(', f'), STR('"MODER{cfg.led_pin}"'), TXT(', orig)')],
-], caption='Padrão A: usa get_active_board() — portável entre placas')
+codigo(r'''
+from tests_builtin.base import BuiltinTest, TestResult
+
+class TestePortavel(BuiltinTest):
+    name        = "Teste do LED"                  # nome na tabela de resultados
+    description = "Verifica o LED da placa ativa — portável entre placas"
+
+    def _run(self, pal) -> TestResult:
+        # 1. Obtém a configuração da placa selecionada na GUI
+        from core.board.config import get_active_board
+        cfg = get_active_board()
+
+        # 2. Liga o clock da porta do LED (sem clock a porta não responde)
+        pal.modify_field("RCC", cfg.led_clock_reg, cfg.led_clock_field, 1)
+        # Guarda o modo atual do pino para devolver igual no fim
+        orig = pal.read_field(cfg.led_port, "MODER", f"MODER{cfg.led_pin}")
+
+        try:
+            # MODER: 0b00 entrada, 0b01 saída, 0b10 função alternativa, 0b11
+            # analógico
+            pal.modify_field(cfg.led_port, "MODER", f"MODER{cfg.led_pin}", 0b01)
+            # BSRR: escrever 1 no bit N liga o pino N (sem mexer nos outros pinos)
+            pal.write_reg(cfg.led_port, "BSRR", 1 << cfg.led_pin)
+            # ODR mostra o que a saída está mandando: esperamos 1
+            nivel = pal.read_field(cfg.led_port, "ODR", f"ODR{cfg.led_pin}")
+
+            if nivel == 1:
+                # measured/expected aparecem no relatório (medido x esperado)
+                return self._pass("LED ON: OK", measured=nivel, expected=1)
+            return self._fail("LED não subiu", measured=nivel, expected=1)
+
+        finally:
+            # finally roda sempre, até se der erro: devolve o pino como estava
+            pal.modify_field(cfg.led_port, "MODER", f"MODER{cfg.led_pin}", orig)
+''', caption='Padrão A: usa get_active_board() — portável entre placas')
 
 h2('Padrão B — Constantes Fixas (verifica firmware)')
 
@@ -1036,33 +1128,35 @@ para(
     space_after=6
 )
 
-code_block([
-    [KW('from '), TXT('tests_builtin.base '), KW('import '), TXT('BuiltinTest, TestResult')],
-    [''],
-    [CMT('# ─── Constantes da aplicação — altere conforme o firmware ──────────────────')],
-    [TXT('PERIFERICO  = '), STR('"USART2"')],
-    [TXT('REGISTRADOR = '), STR('"BRR"')],
-    [TXT('CAMPO       = '), STR('"DIV_Mantissa"')],
-    [TXT('VALOR_OK    = '), NUM('8'), TXT('          '), CMT('# BRR mant para 115200 @ 16 MHz')],
-    [CMT('# ────────────────────────────────────────────────────────────────────────────')],
-    [''],
-    [KW('class '), DEF('UsartBaudCheck'), TXT('(BuiltinTest):')],
-    [TXT('    name        = '), STR('"USART2 Baud Check"')],
-    [TXT('    description = '), STR('"Verifica se firmware configurou USART2 para 115200 baud"')],
-    [''],
-    [KW('    def '), DEF('_run'), TXT('(self, pal) -> TestResult:')],
-    [TXT('        valor = pal.read_field(PERIFERICO, REGISTRADOR, CAMPO)')],
-    [''],
-    [KW('        if '), TXT('valor == VALOR_OK:')],
-    [KW('            return '), TXT('self._pass(')],
-    [TXT('                '), STR('f"{PERIFERICO}.{CAMPO} = {valor} (OK)"'), TXT(',')],
-    [TXT('                measured=valor, expected=VALOR_OK')],
-    [TXT('            )')],
-    [KW('        return '), TXT('self._fail(')],
-    [TXT('            '), STR('f"{PERIFERICO}.{CAMPO} = {valor}, esperado {VALOR_OK}"'), TXT(',')],
-    [TXT('            measured=valor, expected=VALOR_OK')],
-    [TXT('        )')],
-], caption='Padrão B: constantes fixas — verifica configuração do firmware')
+codigo(r'''
+from tests_builtin.base import BuiltinTest, TestResult
+
+# ─── Constantes da aplicação — altere conforme o firmware ──────────────────
+PERIFERICO  = "USART2"         # qual periférico conferir
+REGISTRADOR = "BRR"            # registrador do divisor de baud rate
+CAMPO       = "DIV_Mantissa"   # parte inteira do divisor
+# mantissa esperada para 115200 baud com clock de 16 MHz
+VALOR_OK    = 8
+# ────────────────────────────────────────────────────────────────────────────
+
+class UsartBaudCheck(BuiltinTest):
+    name        = "USART2 Baud Check"
+    description = "Verifica se firmware configurou USART2 para 115200 baud"
+
+    def _run(self, pal) -> TestResult:
+        # Lê o valor que o FIRMWARE gravou (o teste não altera nada)
+        valor = pal.read_field(PERIFERICO, REGISTRADOR, CAMPO)
+
+        if valor == VALOR_OK:
+            return self._pass(
+                f"{PERIFERICO}.{CAMPO} = {valor} (OK)",   # mensagem da tabela
+                measured=valor, expected=VALOR_OK         # vão para o relatório
+            )
+        return self._fail(
+            f"{PERIFERICO}.{CAMPO} = {valor}, esperado {VALOR_OK}",
+            measured=valor, expected=VALOR_OK
+        )
+''', caption='Padrão B: constantes fixas — verifica configuração do firmware')
 
 table(
     ['Critério', 'Padrão A (portável)', 'Padrão B (fixo)'],
@@ -1100,24 +1194,25 @@ para(
     space_after=6
 )
 
-code_block([
-    [CMT('# Sintaxe:'), TXT('')],
-    [TXT('valor = pal.read_field('), STR('"PERIFERICO"'), TXT(', '), STR('"REGISTRADOR"'), TXT(', '), STR('"CAMPO"'), TXT(')')],
-    [''],
-    [CMT('# Exemplos práticos:'), TXT('')],
-    [''],
-    [CMT('# Verifica se o clock do GPIOA está habilitado (campo de 1 bit):')],
-    [TXT('clock_on = pal.read_field('), STR('"RCC"'), TXT(', '), STR('"AHB1ENR"'), TXT(', '), STR('"GPIOAEN"'), TXT(')')],
-    [CMT('# clock_on será 0 ou 1')],
-    [''],
-    [CMT('# Lê o modo do pino 5 do GPIOA (campo de 2 bits):')],
-    [TXT('modo = pal.read_field('), STR('"GPIOA"'), TXT(', '), STR('"MODER"'), TXT(', '), STR('"MODER5"'), TXT(')')],
-    [CMT('# modo será: 0=entrada, 1=saída, 2=AF, 3=analógico')],
-    [''],
-    [CMT('# Lê o estado do botão (pino PC13):')],
-    [TXT('botao = pal.read_field('), STR('"GPIOC"'), TXT(', '), STR('"IDR"'), TXT(', '), STR('"IDR13"'), TXT(')')],
-    [CMT('# botão será 1 (solto) ou 0 (pressionado, com pull-up)')],
-])
+codigo(r'''
+# Sintaxe: periférico, registrador e campo pelos NOMES do manual (o SVD acha o
+# endereço)
+valor = pal.read_field("PERIFERICO", "REGISTRADOR", "CAMPO")
+
+# Exemplos práticos:
+
+# Verifica se o clock do GPIOA está habilitado (campo de 1 bit):
+clock_on = pal.read_field("RCC", "AHB1ENR", "GPIOAEN")
+# clock_on será 0 (desligado) ou 1 (ligado)
+
+# Lê o modo do pino 5 do GPIOA (campo de 2 bits):
+modo = pal.read_field("GPIOA", "MODER", "MODER5")
+# modo será: 0=entrada, 1=saída, 2=função alternativa (AF), 3=analógico
+
+# Lê o estado do botão (pino PC13) no registrador de entrada IDR:
+botao = pal.read_field("GPIOC", "IDR", "IDR13")
+# botão será 1 (solto) ou 0 (pressionado, com pull-up)
+''')
 
 box(
     'O PAL já faz a máscara e o deslocamento para você. Se o campo MODER5 fica\n'
@@ -1137,22 +1232,22 @@ para(
     space_after=6
 )
 
-code_block([
-    [CMT('# Sintaxe:'), TXT('')],
-    [TXT('pal.modify_field('), STR('"PERIFERICO"'), TXT(', '), STR('"REGISTRADOR"'), TXT(', '), STR('"CAMPO"'), TXT(', novo_valor)')],
-    [''],
-    [CMT('# Exemplos:'), TXT('')],
-    [''],
-    [CMT('# Configura PA5 como saída (MODER5 = 0b01):')],
-    [TXT('pal.modify_field('), STR('"GPIOA"'), TXT(', '), STR('"MODER"'), TXT(', '), STR('"MODER5"'), TXT(', '), NUM('0b01'), TXT(')')],
-    [''],
-    [CMT('# Habilita o clock do GPIOA:')],
-    [TXT('pal.modify_field('), STR('"RCC"'), TXT(', '), STR('"AHB1ENR"'), TXT(', '), STR('"GPIOAEN"'), TXT(', '), NUM('1'), TXT(')')],
-    [''],
-    [CMT('# Ou usando campos do BoardConfig (portável):')],
-    [TXT('cfg = get_active_board()')],
-    [TXT('pal.modify_field('), STR('"RCC"'), TXT(', cfg.led_clock_reg, cfg.led_clock_field, '), NUM('1'), TXT(')')],
-])
+codigo(r'''
+# Sintaxe: muda SÓ o campo pedido; os outros bits do registrador ficam como estavam
+pal.modify_field("PERIFERICO", "REGISTRADOR", "CAMPO", novo_valor)
+
+# Exemplos:
+
+# Configura PA5 como saída (MODER5 = 0b01; o "0b" indica número em binário):
+pal.modify_field("GPIOA", "MODER", "MODER5", 0b01)
+
+# Habilita o clock do GPIOA (1 = liga):
+pal.modify_field("RCC", "AHB1ENR", "GPIOAEN", 1)
+
+# Ou usando campos do BoardConfig (portável: serve para qualquer placa):
+cfg = get_active_board()
+pal.modify_field("RCC", cfg.led_clock_reg, cfg.led_clock_field, 1)
+''')
 
 h2('5.3 read_reg() e write_reg() — Registrador Inteiro')
 
@@ -1163,15 +1258,16 @@ para(
     space_after=6
 )
 
-code_block([
-    [CMT('# Ler o registrador de status da USART1 por inteiro:')],
-    [TXT('sr = pal.read_reg('), STR('"USART1"'), TXT(', '), STR('"SR"'), TXT(')')],
-    [TXT('txe  = (sr >> '), NUM('7'), TXT(') & '), NUM('1'), TXT('   '), CMT('# extrai bit 7 manualmente')],
-    [''],
-    [CMT('# Escrever no BSRR para controlar pinos de saída:')],
-    [TXT('pal.write_reg('), STR('"GPIOA"'), TXT(', '), STR('"BSRR"'), TXT(', '), NUM('1'), TXT(' << '), NUM('5'), TXT(')    '), CMT('# SET PA5')],
-    [TXT('pal.write_reg('), STR('"GPIOA"'), TXT(', '), STR('"BSRR"'), TXT(', '), NUM('1'), TXT(' << ('), NUM('5'), TXT(' + '), NUM('16'), TXT('))'), CMT('# RESET PA5')],
-])
+codigo(r'''
+# Ler o registrador de status da USART1 inteiro (32 bits de uma vez):
+sr = pal.read_reg("USART1", "SR")
+txe  = (sr >> 7) & 1   # ">> 7" desloca 7 casas; "& 1" fica só com aquele bit (TXE)
+
+# Escrever no BSRR para controlar pinos de saída:
+# bits 0..15 ligam o pino de mesmo número; bits 16..31 desligam (pino + 16)
+pal.write_reg("GPIOA", "BSRR", 1 << 5)          # liga PA5   ("1 << 5" = só o bit 5)
+pal.write_reg("GPIOA", "BSRR", 1 << (5 + 16))   # desliga PA5 (bit 21)
+''')
 
 h2('5.4 pal.mem — Acesso Direto por Endereço')
 
@@ -1181,20 +1277,20 @@ para(
     space_after=6
 )
 
-code_block([
-    [CMT('# Ler o ID do dispositivo no registrador DBGMCU_IDCODE:')],
-    [TXT('idcode = pal.mem.read_mem32('), NUM('0xE0042000'), TXT(')')],
-    [TXT('dev_id = idcode & '), NUM('0xFFF'), TXT('   '), CMT('# bits [11:0] = device ID')],
-    [''],
-    [CMT('# Ou usando o BoardConfig (portável):')],
-    [TXT('cfg    = get_active_board()')],
-    [TXT('idcode = pal.mem.read_mem32(cfg.dbgmcu_idcode_addr)')],
-    [TXT('dev_id = idcode & '), NUM('0xFFF')],
-    [''],
-    [CMT('# Escrever na SRAM (para teste de memória):')],
-    [TXT('pal.mem.write_mem32(cfg.sram_base, '), NUM('0xA5A5A5A5'), TXT(')')],
-    [TXT('lido = pal.mem.read_mem32(cfg.sram_base)')],
-])
+codigo(r'''
+# Ler o ID do dispositivo direto pelo endereço (registrador DBGMCU_IDCODE):
+idcode = pal.mem.read_mem32(0xE0042000)   # lê 32 bits nesse endereço
+dev_id = idcode & 0xFFF   # "& 0xFFF" fica com os bits [11:0] = ID do dispositivo
+
+# Ou usando o BoardConfig (portável: o endereço muda conforme a família):
+cfg    = get_active_board()
+idcode = pal.mem.read_mem32(cfg.dbgmcu_idcode_addr)
+dev_id = idcode & 0xFFF
+
+# Escrever na SRAM e ler de volta (teste de memória):
+pal.mem.write_mem32(cfg.sram_base, 0xA5A5A5A5)   # padrão de bits alternados
+lido = pal.mem.read_mem32(cfg.sram_base)          # deve voltar 0xA5A5A5A5
+''')
 
 quebra()
 
@@ -1214,33 +1310,34 @@ h2('6.1 Consultando via terminal (mais rápido)')
 
 para('Abra o terminal do VS Code (Ctrl+`) e use os comandos abaixo:')
 
-code_block([
-    [CMT('# Primeiro, configure o PYTHONPATH:')],
-    [TXT('$env:PYTHONPATH = '), STR('"src"')],
-    [''],
-    [CMT('# Ver todos os periféricos disponíveis:')],
-    [TXT('.venv\\Scripts\\python.exe -c "'), TXT('')],
-    [TXT('from core.svd.parser import parse; from pathlib import Path')],
-    [TXT('svd = parse(Path(\'devices/stm32f446/STM32F446.svd\'))')],
-    [TXT('print([p.name for p in svd.peripherals])')],
-    [TXT('"')],
-    [''],
-    [CMT('# Listar registradores de um periférico (ex: USART1):')],
-    [TXT('.venv\\Scripts\\python.exe -c "'), TXT('')],
-    [TXT('from core.svd.parser import parse; from pathlib import Path')],
-    [TXT('svd = parse(Path(\'devices/stm32f446/STM32F446.svd\'))')],
-    [TXT('for r in svd.peripheral(\'USART1\').registers:')],
-    [TXT('    print(f\'  {r.name:12} offset=0x{r.offset:02X}\')')],
-    [TXT('"')],
-    [''],
-    [CMT('# Listar campos de um registrador (ex: USART1.CR1):')],
-    [TXT('.venv\\Scripts\\python.exe -c "'), TXT('')],
-    [TXT('from core.svd.parser import parse; from pathlib import Path')],
-    [TXT('svd = parse(Path(\'devices/stm32f446/STM32F446.svd\'))')],
-    [TXT('for f in svd.peripheral(\'USART1\').register(\'CR1\').fields:')],
-    [TXT('    print(f\'  {f.name:12} bit[{f.bit_offset}:{f.bit_offset+f.bit_width-1}]\')')],
-    [TXT('"')],
-])
+codigo(r'''
+# Comandos para o terminal PowerShell, na pasta do repositório.
+# Primeiro, diga ao Python onde está o código da plataforma:
+$env:PYTHONPATH = "src"
+
+# Ver todos os periféricos que o arquivo SVD do chip descreve:
+.venv\Scripts\python.exe -c "
+from core.svd.parser import parse; from pathlib import Path
+svd = parse(Path('devices/stm32f446/STM32F446.svd'))
+print([p.name for p in svd.peripherals])
+"
+
+# Listar registradores de um periférico (ex.: USART1) com o deslocamento de cada um:
+.venv\Scripts\python.exe -c "
+from core.svd.parser import parse; from pathlib import Path
+svd = parse(Path('devices/stm32f446/STM32F446.svd'))
+for r in svd.peripheral('USART1').registers:
+    print(f'  {r.name:12} offset=0x{r.offset:02X}')
+"
+
+# Listar campos de um registrador (ex.: USART1.CR1) com os bits que ocupam:
+.venv\Scripts\python.exe -c "
+from core.svd.parser import parse; from pathlib import Path
+svd = parse(Path('devices/stm32f446/STM32F446.svd'))
+for f in svd.peripheral('USART1').register('CR1').fields:
+    print(f'  {f.name:12} bit[{f.bit_offset}:{f.bit_offset+f.bit_width-1}]')
+"
+''')
 
 h2('6.2 Periféricos mais usados e seus clocks')
 
@@ -1298,18 +1395,18 @@ para(
     space_after=6
 )
 
-code_block([
-    [CMT('# ERRADO — não habilita clock antes de usar GPIOA:')],
-    [KW('def '), DEF('_run'), TXT('(self, pal):')],
-    [TXT('    modo = pal.read_field('), STR('"GPIOA"'), TXT(', '), STR('"MODER"'), TXT(', '), STR('"MODER5"'), TXT(')')],
-    [TXT('    '), CMT('# modo sempre será 0 se o clock não estiver ligado!')],
-    [''],
-    [CMT('# CORRETO — habilita clock primeiro:')],
-    [KW('def '), DEF('_run'), TXT('(self, pal):')],
-    [TXT('    pal.modify_field('), STR('"RCC"'), TXT(', '), STR('"AHB1ENR"'), TXT(', '), STR('"GPIOAEN"'), TXT(', '), NUM('1'), TXT(')')],
-    [TXT('    modo = pal.read_field('), STR('"GPIOA"'), TXT(', '), STR('"MODER"'), TXT(', '), STR('"MODER5"'), TXT(')')],
-    [TXT('    '), CMT('# agora sim o valor é real')],
-])
+codigo(r'''
+# ERRADO — lê o GPIOA sem ligar o clock dele antes:
+def _run(self, pal):
+    modo = pal.read_field("GPIOA", "MODER", "MODER5")
+    # com o clock desligado o periférico não responde: a leitura volta 0 sempre
+
+# CORRETO — liga o clock primeiro (registrador RCC), depois usa o periférico:
+def _run(self, pal):
+    pal.modify_field("RCC", "AHB1ENR", "GPIOAEN", 1)   # liga o clock do GPIOA
+    modo = pal.read_field("GPIOA", "MODER", "MODER5")
+    # agora sim o valor é real
+''')
 
 h2('7.2 O Padrão Salvar / Modificar / Restaurar')
 
@@ -1321,28 +1418,30 @@ para(
     space_after=6
 )
 
-code_block([
-    [KW('def '), DEF('_run'), TXT('(self, pal):')],
-    [''],
-    [TXT('    '), CMT('# PASSO 1: salve o estado original ANTES de qualquer alteração')],
-    [TXT('    estado_moder5 = pal.read_field('), STR('"GPIOA"'), TXT(', '), STR('"MODER"'), TXT(', '), STR('"MODER5"'), TXT(')')],
-    [TXT('    estado_odr5   = pal.read_field('), STR('"GPIOA"'), TXT(', '), STR('"ODR"'), TXT(',   '), STR('"ODR5"'), TXT(')')],
-    [''],
-    [KW('    try'), TXT(':')],
-    [TXT('        '), CMT('# PASSO 2: faça suas alterações e testes aqui')],
-    [TXT('        pal.modify_field('), STR('"GPIOA"'), TXT(', '), STR('"MODER"'), TXT(', '), STR('"MODER5"'), TXT(', '), NUM('0b01'), TXT(')')],
-    [TXT('        pal.write_reg('), STR('"GPIOA"'), TXT(', '), STR('"BSRR"'), TXT(', '), NUM('1'), TXT(' << '), NUM('5'), TXT(')')],
-    [TXT('        nivel = pal.read_field('), STR('"GPIOA"'), TXT(', '), STR('"ODR"'), TXT(', '), STR('"ODR5"'), TXT(')')],
-    [''],
-    [KW('        if '), TXT('nivel == '), NUM('1'), TXT(':')],
-    [KW('            return '), TXT('self._pass('), STR('"PA5 foi para HIGH"'), TXT(')')],
-    [KW('        return '), TXT('self._fail('), STR('"PA5 não subiu para HIGH"'), TXT(', measured=nivel, expected='), NUM('1'), TXT(')')],
-    [''],
-    [KW('    finally'), TXT(':')],
-    [TXT('        '), CMT('# PASSO 3: restaure SEMPRE — mesmo se der exceção acima')],
-    [TXT('        pal.modify_field('), STR('"GPIOA"'), TXT(', '), STR('"MODER"'), TXT(', '), STR('"MODER5"'), TXT(', estado_moder5)')],
-    [TXT('        pal.modify_field('), STR('"GPIOA"'), TXT(', '), STR('"ODR"'), TXT(',   '), STR('"ODR5"'), TXT(',   estado_odr5)')],
-])
+codigo(r'''
+def _run(self, pal):
+
+    # PASSO 1: salve o estado original ANTES de qualquer alteração
+    estado_moder5 = pal.read_field("GPIOA", "MODER", "MODER5")   # modo do pino
+    estado_odr5   = pal.read_field("GPIOA", "ODR",   "ODR5")     # nível da saída
+
+    try:
+        # PASSO 2: faça suas alterações e testes aqui
+        pal.modify_field("GPIOA", "MODER", "MODER5", 0b01)   # PA5 vira saída
+        pal.write_reg("GPIOA", "BSRR", 1 << 5)               # manda nível alto
+        nivel = pal.read_field("GPIOA", "ODR", "ODR5")       # confere
+
+        if nivel == 1:
+            return self._pass("PA5 foi para HIGH")
+        return self._fail("PA5 não subiu para HIGH", measured=nivel, expected=1)
+
+    finally:
+        # PASSO 3: restaure SEMPRE — o finally roda mesmo depois do return ou de
+        # erro,
+        # e a placa volta como o firmware deixou
+        pal.modify_field("GPIOA", "MODER", "MODER5", estado_moder5)
+        pal.modify_field("GPIOA", "ODR",   "ODR5",   estado_odr5)
+''')
 
 h2('7.3 Aguardar uma Condição com Timeout')
 
@@ -1353,23 +1452,25 @@ para(
     space_after=6
 )
 
-code_block([
-    [KW('import '), TXT('time')],
-    [''],
-    [KW('def '), DEF('_aguardar_flag'), TXT('(pal, periferico, reg, campo, esperado='), NUM('1'), TXT(', timeout_ms='), NUM('100'), TXT('):')],
-    [TXT('    prazo = time.perf_counter() + timeout_ms / '), NUM('1000')],
-    [KW('    while '), TXT('pal.read_field(periferico, reg, campo) != esperado:')],
-    [KW('        if '), TXT('time.perf_counter() > prazo:')],
-    [KW('            return '), KW('False')],
-    [KW('    return '), KW('True')],
-    [''],
-    [CMT('# Usando no seu teste:')],
-    [KW('def '), DEF('_run'), TXT('(self, pal):')],
-    [TXT('    pal.write_reg('), STR('"USART1"'), TXT(', '), STR('"DR"'), TXT(', '), NUM('0xAA'), TXT(')')],
-    [KW('    if not '), TXT('_aguardar_flag(pal, '), STR('"USART1"'), TXT(', '), STR('"SR"'), TXT(', '), STR('"RXNE"'), TXT(', timeout_ms='), NUM('200'), TXT('):')],
-    [KW('        return '), TXT('self._fail('), STR('"Timeout! Verifique o fio entre TX e RX"'), TXT(')')],
-    [TXT('    eco = pal.read_reg('), STR('"USART1"'), TXT(', '), STR('"DR"'), TXT(') & '), NUM('0xFF')],
-])
+codigo(r'''
+import time
+
+def _aguardar_flag(pal, periferico, reg, campo, esperado=1, timeout_ms=100):
+    """Espera um bit chegar ao valor esperado; desiste depois de timeout_ms."""
+    prazo = time.perf_counter() + timeout_ms / 1000   # hora limite (em segundos)
+    while pal.read_field(periferico, reg, campo) != esperado:   # repete a leitura
+        if time.perf_counter() > prazo:               # passou do prazo?
+            return False                              # não chegou: devolve False
+    return True                                       # chegou a tempo
+
+# Usando no seu teste:
+def _run(self, pal):
+    pal.write_reg("USART1", "DR", 0xAA)   # envia o byte 0xAA pela USART1
+    # RXNE = 1 quando chegou um byte; sem prazo, um fio solto travaria o teste
+    if not _aguardar_flag(pal, "USART1", "SR", "RXNE", timeout_ms=200):
+        return self._fail("Timeout! Verifique o fio entre TX e RX")
+    eco = pal.read_reg("USART1", "DR") & 0xFF   # byte recebido (8 bits de baixo)
+''')
 
 quebra()
 
@@ -1388,38 +1489,41 @@ para(
     space_after=6
 )
 
-code_block([
-    [KW('from '), TXT('tests_builtin.base '), KW('import '), TXT('BuiltinTest, TestResult')],
-    [''],
-    [KW('class '), DEF('LedVerificacaoTest'), TXT('(BuiltinTest):')],
-    [TXT('    name        = '), STR('"LED da Placa Ativa"')],
-    [TXT('    description = '), STR('"Liga e apaga o LED; adapta-se automaticamente ao BoardConfig"')],
-    [''],
-    [KW('    def '), DEF('_run'), TXT('(self, pal) -> TestResult:')],
-    [KW('        from '), TXT('core.board.config '), KW('import '), TXT('get_active_board')],
-    [TXT('        cfg  = get_active_board()')],
-    [TXT('        port = cfg.led_port')],
-    [TXT('        pin  = cfg.led_pin')],
-    [''],
-    [TXT('        pal.modify_field('), STR('"RCC"'), TXT(', cfg.led_clock_reg, cfg.led_clock_field, '), NUM('1'), TXT(')')],
-    [TXT('        orig_moder = pal.read_field(port, '), STR('"MODER"'), TXT(', f'), STR('"MODER{pin}"'), TXT(')')],
-    [''],
-    [KW('        try'), TXT(':')],
-    [TXT('            pal.modify_field(port, '), STR('"MODER"'), TXT(', f'), STR('"MODER{pin}"'), TXT(', '), NUM('0b01'), TXT(')')],
-    [TXT('            pal.write_reg(port, '), STR('"BSRR"'), TXT(', '), NUM('1'), TXT(' << pin)            '), CMT('# SET')],
-    [TXT('            alto  = pal.read_field(port, '), STR('"ODR"'), TXT(', f'), STR('"ODR{pin}"'), TXT(')')],
-    [TXT('            pal.write_reg(port, '), STR('"BSRR"'), TXT(', '), NUM('1'), TXT(' << (pin + '), NUM('16'), TXT('))  '), CMT('# RESET')],
-    [TXT('            baixo = pal.read_field(port, '), STR('"ODR"'), TXT(', f'), STR('"ODR{pin}"'), TXT(')')],
-    [''],
-    [KW('            if '), TXT('alto == '), NUM('1'), KW(' and '), TXT('baixo == '), NUM('0'), TXT(':')],
-    [KW('                return '), TXT('self._pass('), STR('f"{port}{pin}: SET=1 RESET=0 OK"'), TXT(')')],
-    [KW('            return '), TXT('self._fail(')],
-    [TXT('                '), STR('f"SET={alto} RESET={baixo} (esperado 1 e 0)"'), TXT(',')],
-    [TXT('                measured=(alto, baixo), expected=('), NUM('1'), TXT(', '), NUM('0'), TXT(')')],
-    [TXT('            )')],
-    [KW('        finally'), TXT(':')],
-    [TXT('            pal.modify_field(port, '), STR('"MODER"'), TXT(', f'), STR('"MODER{pin}"'), TXT(', orig_moder)')],
-], caption='LED portável usando get_active_board()')
+codigo(r'''
+from tests_builtin.base import BuiltinTest, TestResult
+
+class LedVerificacaoTest(BuiltinTest):
+    name        = "LED da Placa Ativa"
+    description = "Liga e apaga o LED; adapta-se automaticamente ao BoardConfig"
+
+    def _run(self, pal) -> TestResult:
+        from core.board.config import get_active_board
+        cfg  = get_active_board()      # placa escolhida na GUI
+        port = cfg.led_port            # ex.: "GPIOA"
+        pin  = cfg.led_pin             # ex.: 5
+
+        # clock ON
+        pal.modify_field("RCC", cfg.led_clock_reg, cfg.led_clock_field, 1)
+        # guarda o modo atual
+        orig_moder = pal.read_field(port, "MODER", f"MODER{pin}")
+
+        try:
+            pal.modify_field(port, "MODER", f"MODER{pin}", 0b01)  # pino vira saída
+            pal.write_reg(port, "BSRR", 1 << pin)            # SET: liga o pino
+            alto  = pal.read_field(port, "ODR", f"ODR{pin}") # deve ler 1
+            pal.write_reg(port, "BSRR", 1 << (pin + 16))     # RESET: desliga o pino
+            baixo = pal.read_field(port, "ODR", f"ODR{pin}") # deve ler 0
+
+            if alto == 1 and baixo == 0:                     # ligou E desligou
+                return self._pass(f"{port}{pin}: SET=1 RESET=0 OK")
+            return self._fail(
+                f"SET={alto} RESET={baixo} (esperado 1 e 0)",
+                measured=(alto, baixo), expected=(1, 0)
+            )
+        finally:
+            # devolve o modo
+            pal.modify_field(port, "MODER", f"MODER{pin}", orig_moder)
+''', caption='LED portável usando get_active_board()')
 
 h2('8.2 Exemplo: Verificar Configuração de USART pelo Firmware (Padrão B)')
 
@@ -1429,31 +1533,33 @@ para(
     space_after=6
 )
 
-code_block([
-    [KW('from '), TXT('tests_builtin.base '), KW('import '), TXT('BuiltinTest, TestResult')],
-    [KW('from '), TXT('instruments.usart '), KW('import '), TXT('UsartInstrument, _baud_divider')],
-    [''],
-    [KW('class '), DEF('Usart2ConfigCheck'), TXT('(BuiltinTest):')],
-    [TXT('    name          = '), STR('"USART2 Config Check"')],
-    [TXT('    BAUD_ESPERADO = '), NUM('115200')],
-    [TXT('    F_CLK         = '), NUM('16_000_000')],
-    [''],
-    [KW('    def '), DEF('_run'), TXT('(self, pal) -> TestResult:')],
-    [TXT('        u = UsartInstrument('), NUM('2'), TXT(', pal)')],
-    [KW('        if not '), TXT('u.is_enabled:')],
-    [KW('            return '), TXT('self._fail('), STR('"USART2 não habilitada (UE=0)"'), TXT(')')],
-    [''],
-    [TXT('        exp_m, exp_f = _baud_divider(self.BAUD_ESPERADO, self.F_CLK)')],
-    [TXT('        got_m = pal.read_field('), STR('"USART2"'), TXT(', '), STR('"BRR"'), TXT(', '), STR('"DIV_Mantissa"'), TXT(')')],
-    [TXT('        got_f = pal.read_field('), STR('"USART2"'), TXT(', '), STR('"BRR"'), TXT(', '), STR('"DIV_Fraction"'), TXT(')')],
-    [''],
-    [KW('        if '), TXT('got_m == exp_m '), KW('and '), TXT('got_f == exp_f:')],
-    [KW('            return '), TXT('self._pass('), STR('f"USART2 OK: {self.BAUD_ESPERADO} baud"'), TXT(')')],
-    [KW('        return '), TXT('self._fail(')],
-    [TXT('            '), STR('f"BRR: mant={got_m}/{exp_m} frac={got_f}/{exp_f}"'), TXT(',')],
-    [TXT('            measured=(got_m, got_f), expected=(exp_m, exp_f)')],
-    [TXT('        )')],
-], caption='USART config check — constantes fixas (Padrão B)')
+codigo(r'''
+from tests_builtin.base import BuiltinTest, TestResult
+from instruments.usart import UsartInstrument, _baud_divider
+
+class Usart2ConfigCheck(BuiltinTest):
+    name          = "USART2 Config Check"
+    BAUD_ESPERADO = 115200            # velocidade que o firmware deveria usar
+    F_CLK         = 16_000_000        # clock que alimenta a USART2 (16 MHz)
+
+    def _run(self, pal) -> TestResult:
+        u = UsartInstrument(2, pal)   # objeto que sabe ler a USART2
+        if not u.is_enabled:          # UE = bit que liga a USART
+            return self._fail("USART2 não habilitada (UE=0)")
+
+        # Calcula o divisor certo para 115200 baud com 16 MHz...
+        exp_m, exp_f = _baud_divider(self.BAUD_ESPERADO, self.F_CLK)
+        # ...e lê o divisor que o firmware gravou (parte inteira e fração)
+        got_m = pal.read_field("USART2", "BRR", "DIV_Mantissa")
+        got_f = pal.read_field("USART2", "BRR", "DIV_Fraction")
+
+        if got_m == exp_m and got_f == exp_f:
+            return self._pass(f"USART2 OK: {self.BAUD_ESPERADO} baud")
+        return self._fail(
+            f"BRR: mant={got_m}/{exp_m} frac={got_f}/{exp_f}",   # lido/esperado
+            measured=(got_m, got_f), expected=(exp_m, exp_f)
+        )
+''', caption='USART config check — constantes fixas (Padrão B)')
 
 quebra()
 
@@ -1504,13 +1610,13 @@ table(
 )
 
 figura('gui_aba_testes.png',
-       'Figura 6 — Aba Testes: (1) testes embutidos; (2) "Carregar Plugin..."; '
-       '(3) plugins carregados (aqui, GPIO Output)',
+       'Aba Testes: (1) plano de testes do projeto; (2) testes embutidos; '
+       '(3) "Carregar Plugin..." e plugins carregados (aqui, GPIO Output)',
        largura_cm=6.5)
 
 para(
     'Depois de carregar o plugin, clique "Executar Suite [F5]": o teste do plugin entra no '
-    'fim da tabela de resultados, junto com os embutidos (veja a linha GPIO Output na Figura 2).',
+    'fim da tabela de resultados, depois dos embutidos e do plano de testes do projeto.',
     space_after=8
 )
 
@@ -1531,43 +1637,45 @@ para(
     space_after=6
 )
 
-code_block([
-    [CMT('# src/tests_builtin/__init__.py')],
-    [KW('from '), TXT('tests_builtin.meu_teste '), KW('import '), TXT('MeuTeste')],
-    [''],
-    [TXT('STANDARD_SUITE: tuple[BuiltinTest, ...] = (')],
-    [TXT('    DeviceIdTest(),')],
-    [TXT('    ClockTest(),')],
-    [TXT('    SRAMTest(),')],
-    [TXT('    LedTest(),')],
-    [TXT('    ButtonTest(),')],
-    [TXT('    UsartLoopbackTest(),')],
-    [TXT('    SpiLoopbackTest(),')],
-    [TXT('    MeuTeste(),    '), CMT('# <- seu teste aqui')],
-    [TXT(')')],
-    [''],
-    [CMT('# Ou use build_suite(cfg) para testes unitários com placa explícita:')],
-    [KW('from '), TXT('tests_builtin '), KW('import '), TXT('build_suite')],
-    [KW('from '), TXT('boards.nucleo_f446re '), KW('import '), TXT('BOARD')],
-    [TXT('suite = build_suite(BOARD)     '), CMT('# todos os testes com cfg injetado')],
-], caption='src/tests_builtin/__init__.py')
+codigo(r'''
+# src/tests_builtin/__init__.py — lista dos testes que rodam sempre, nesta ordem
+from tests_builtin.meu_teste import MeuTeste     # importa o seu teste
+
+STANDARD_SUITE: tuple[BuiltinTest, ...] = (
+    DeviceIdTest(),        # confere o ID do chip
+    ClockTest(),           # clocks ligados pelo firmware
+    SRAMTest(),            # escreve e lê a RAM
+    LedTest(),
+    ButtonTest(),
+    UsartLoopbackTest(),
+    SpiLoopbackTest(),
+    MeuTeste(),    # <- seu teste aqui (os parênteses criam o teste)
+)
+
+# Ou use build_suite(cfg) nos testes unitários, passando a placa explicitamente:
+from tests_builtin import build_suite
+from boards.nucleo_f446re import BOARD
+suite = build_suite(BOARD)     # todos os testes já com a placa definida
+''', caption='src/tests_builtin/__init__.py')
 
 h2('Forma 3 — CLI para Automação (CI/CD)')
 
-code_block([
-    [TXT('$env:PYTHONPATH = '), STR('"src"')],
-    [TXT('.venv\\Scripts\\python.exe src/app/cli/main.py run --json > resultado.json')],
-    [''],
-    [CMT('# Verificar resultado (inclui project_code e board):')],
-    [TXT('.venv\\Scripts\\python.exe -c "'), TXT('')],
-    [TXT('import json, sys')],
-    [TXT('data = json.load(open(\'resultado.json\'))')],
-    [TXT('print(data[\'project_code\'], data[\'board\'])')],
-    [TXT('falhas = [r for r in data[\'results\'] if r[\'status\'] != \'PASS\']')],
-    [KW('if '), TXT('falhas:')],
-    [TXT('    sys.exit('), NUM('1'), TXT(')')],
-    [TXT('"')],
-], caption='Automação via CLI com rastreamento de project_code')
+codigo(r'''
+# Diz ao Python onde está o código e roda a suite pela linha de comando.
+# --json grava o resultado em formato de dados; "> resultado.json" salva no arquivo
+$env:PYTHONPATH = "src"
+.venv\Scripts\python.exe src/app/cli/main.py run --json > resultado.json
+
+# Conferir o resultado (traz project_code e board); sai com erro se houver FAIL:
+.venv\Scripts\python.exe -c "
+import json, sys
+data = json.load(open('resultado.json'))
+print(data['project_code'], data['board'])
+falhas = [r for r in data['results'] if r['status'] != 'PASS']
+if falhas:
+    sys.exit(1)
+"
+''', caption='Automação via CLI com rastreamento de project_code')
 
 quebra()
 
@@ -1595,14 +1703,14 @@ para(
     space_after=6
 )
 
-code(
-    '  Você escreve MeuTeste          Você escreve test_meu_teste.py\n'
-    '  (BuiltinTest)                  (pytest)\n'
-    '        |                               |\n'
-    '        v                               v\n'
-    '  Roda na GUI/CLI           Roda com: pytest tests/unit/ -v\n'
-    '  com hardware real         com FakeMemory — sem hardware'
-)
+codigo(r'''
+  Você escreve MeuTeste          Você escreve test_meu_teste.py
+  (BuiltinTest)                  (pytest)
+        |                               |
+        v                               v
+  Roda na GUI/CLI           Roda com: pytest tests/unit/ -v
+  com hardware real         com FakeMemory — sem hardware
+''')
 
 h2('10.2 Como o pytest descobre testes')
 
@@ -1630,19 +1738,19 @@ para(
     space_after=6
 )
 
-code_block([
-    [TXT('@pytest.fixture')],
-    [KW('def '), DEF('fake_mem'), TXT('():')],
-    [KW('    return '), TXT('FakeMemory()              '), CMT('# criado antes de cada teste')],
-    [''],
-    [TXT('@pytest.fixture')],
-    [KW('def '), DEF('pal'), TXT('(fake_mem, svd):   '), CMT('# injeta fake_mem e svd automaticamente')],
-    [KW('    return '), TXT('PeripheralAccessLayer(fake_mem, svd)')],
-    [''],
-    [KW('def '), DEF('test_clock'), TXT('(pal):         '), CMT('# pytest injeta pal (que injeta fake_mem e svd)')],
-    [TXT('    pal.modify_field('), STR('"RCC"'), TXT(', '), STR('"AHB1ENR"'), TXT(', '), STR('"GPIOAEN"'), TXT(', '), NUM('1'), TXT(')')],
-    [TXT('    assert pal.read_field('), STR('"RCC"'), TXT(', '), STR('"AHB1ENR"'), TXT(', '), STR('"GPIOAEN"'), TXT(') == '), NUM('1')],
-], caption='Fixture simples: injeção automática por nome')
+codigo(r'''
+@pytest.fixture                      # fixture = preparo que o pytest entrega pronto
+def fake_mem():
+    return FakeMemory()              # memória falsa, criada de novo para cada teste
+
+@pytest.fixture
+def pal(fake_mem, svd):   # pede fake_mem e svd pelo nome: o pytest entrega os dois
+    return PeripheralAccessLayer(fake_mem, svd)   # o mesmo pal da placa, sem placa
+
+def test_clock(pal):         # o teste só declara "pal" e o pytest monta tudo
+    pal.modify_field("RCC", "AHB1ENR", "GPIOAEN", 1)           # liga o bit
+    assert pal.read_field("RCC", "AHB1ENR", "GPIOAEN") == 1    # confere que ficou 1
+''', caption='Fixture simples: injeção automática por nome')
 
 h3('Escopos de fixture')
 
@@ -1658,38 +1766,39 @@ table(
     titulo='Escopos de fixture do pytest',
 )
 
-code_block([
-    [TXT('@pytest.fixture(scope='), STR('"module"'), TXT(')    '), CMT('# SVD parseado 1x por arquivo de teste')],
-    [KW('def '), DEF('svd'), TXT('():')],
-    [KW('    return '), TXT('parse(Path('), STR('"devices/stm32f446/STM32F446.svd"'), TXT('))')],
-    [''],
-    [TXT('@pytest.fixture(scope='), STR('"session"'), TXT(')   '), CMT('# ST-Link aberto 1x por sessão inteira')],
-    [KW('def '), DEF('stlink_adiv5'), TXT('(request):')],
-    [TXT('    adiv5 = StLinkADIv5(target='), STR('"stm32f446retx"'), TXT(', mode='), STR('"halt"'), TXT(')')],
-    [TXT('    adiv5._open()')],
-    [KW('    yield '), TXT('adiv5          '), CMT('# yield: teardown acontece APÓS todos os testes')],
-    [TXT('    adiv5._close()    '), CMT('# roda mesmo se os testes falharem')],
-], caption='Escopos: module para SVD, session para hardware')
+codigo(r'''
+@pytest.fixture(scope="module")    # SVD lido 1x por arquivo de teste (é demorado)
+def svd():
+    return parse(Path("devices/stm32f446/STM32F446.svd"))
+
+@pytest.fixture(scope="session")   # ST-Link aberto 1x para a sessão inteira
+def stlink_adiv5(request):
+    adiv5 = StLinkADIv5(target="stm32f446retx", mode="halt")   # conexão com o chip
+    adiv5._open()
+    yield adiv5       # yield: entrega a conexão; os testes rodam neste ponto
+    adiv5._close()    # depois de todos os testes: fecha (roda mesmo se falharem)
+''', caption='Escopos: module para SVD, session para hardware')
 
 h3('yield — setup e teardown em uma fixture')
 
-code_block([
-    [TXT('@pytest.fixture')],
-    [KW('def '), DEF('pal_com_clock'), TXT('(pal):')],
-    [TXT('    pal.modify_field('), STR('"RCC"'), TXT(', '), STR('"AHB1ENR"'), TXT(', '), STR('"GPIOAEN"'), TXT(', '), NUM('1'), TXT(')  '), CMT('# setup')],
-    [KW('    yield '), TXT('pal                                             '), CMT('# teste roda aqui')],
-    [TXT('    pal.modify_field('), STR('"RCC"'), TXT(', '), STR('"AHB1ENR"'), TXT(', '), STR('"GPIOAEN"'), TXT(', '), NUM('0'), TXT(')  '), CMT('# teardown (sempre)')],
-])
+codigo(r'''
+@pytest.fixture
+def pal_com_clock(pal):
+    # setup: prepara antes do teste
+    pal.modify_field("RCC", "AHB1ENR", "GPIOAEN", 1)
+    yield pal                                             # teste roda aqui
+    pal.modify_field("RCC", "AHB1ENR", "GPIOAEN", 0)  # teardown: desfaz (sempre)
+''')
 
 h3('autouse=True — fixture aplicada sem declarar')
 
-code_block([
-    [TXT('@pytest.fixture(autouse='), KW('True'), TXT(')')],
-    [KW('def '), DEF('_active_board'), TXT('():')],
-    [KW('    from '), TXT('boards.nucleo_f446re '), KW('import '), TXT('BOARD')],
-    [TXT('    set_active_board(BOARD)   '), CMT('# roda antes de cada teste do módulo')],
-    [CMT('                               # sem precisar declarar o parâmetro')],
-])
+codigo(r'''
+@pytest.fixture(autouse=True)
+def _active_board():
+    from boards.nucleo_f446re import BOARD
+    set_active_board(BOARD)   # roda antes de cada teste do módulo
+                               # sem precisar declarar o parâmetro
+''')
 
 h3('conftest.py — fixtures compartilhadas entre arquivos')
 
@@ -1699,15 +1808,15 @@ para(
     space_after=4
 )
 
-code(
-    'tests/\n'
-    '├── conftest.py              <- fixtures disponíveis em tests/ inteiro\n'
-    '│   (probe, probe_raw, probe_jtag)\n'
-    '└── hardware/\n'
-    '    ├── conftest.py          <- fixtures extras só para tests/hardware/\n'
-    '    │   (stlink_adiv5, pal_stlink, hw_url, hw_freq)\n'
-    '    └── test_pal_stlink.py  <- usa pal_stlink sem importar conftest'
-)
+codigo(r'''
+tests/
+├── conftest.py              <- fixtures disponíveis em tests/ inteiro
+│   (probe, probe_raw, probe_jtag)
+└── hardware/
+    ├── conftest.py          <- fixtures extras só para tests/hardware/
+    │   (stlink_adiv5, pal_stlink, hw_url, hw_freq)
+    └── test_pal_stlink.py  <- usa pal_stlink sem importar conftest
+''')
 
 h2('10.4 Marks — Metadados e Controle de Execução')
 
@@ -1719,72 +1828,76 @@ para(
     space_after=6
 )
 
-code_block([
-    [TXT('@pytest.mark.parametrize('), STR('"dev_id, status_esperado"'), TXT(', [')],
-    [TXT('    ('), NUM('0x10000421'), TXT(', '), STR('"PASS"'), TXT('),    '), CMT('# F446 correto')],
-    [TXT('    ('), NUM('0x10000123'), TXT(', '), STR('"FAIL"'), TXT('),    '), CMT('# chip errado')],
-    [TXT('    ('), NUM('0x00000000'), TXT(', '), STR('"FAIL"'), TXT('),    '), CMT('# memória zerada')],
-    [TXT('])')],
-    [KW('def '), DEF('test_device_id'), TXT('(pal, fake_mem, dev_id, status_esperado):')],
-    [TXT('    fake_mem._mem['), NUM('0xE0042000'), TXT('] = dev_id')],
-    [TXT('    result = DeviceIdTest().run(pal)')],
-    [TXT('    assert result.status.name == status_esperado')],
-    [''],
-    [CMT('# Saída:')],
-    [CMT('# test_device_id[0x10000421-PASS]  PASSED')],
-    [CMT('# test_device_id[0x10000123-FAIL]  PASSED')],
-    [CMT('# test_device_id[0x00000000-FAIL]  PASSED')],
-], caption='parametrize: 3 cenários, 3 testes separados')
+codigo(r'''
+# O mesmo teste roda 3 vezes, uma para cada linha da lista abaixo
+@pytest.mark.parametrize("dev_id, status_esperado", [
+    (0x10000421, "PASS"),    # F446 correto
+    (0x10000123, "FAIL"),    # chip errado
+    (0x00000000, "FAIL"),    # memória zerada
+])
+def test_device_id(pal, fake_mem, dev_id, status_esperado):
+    fake_mem._mem[0xE0042000] = dev_id         # "planta" o ID na memória falsa
+    result = DeviceIdTest().run(pal)           # roda o teste de verdade
+    assert result.status.name == status_esperado   # PASS ou FAIL, como previsto
+
+# Saída:
+# test_device_id[0x10000421-PASS]  PASSED
+# test_device_id[0x10000123-FAIL]  PASSED
+# test_device_id[0x00000000-FAIL]  PASSED
+''', caption='parametrize: 3 cenários, 3 testes separados')
 
 h3('@pytest.mark.timeout — limite de tempo')
 
-code_block([
-    [CMT('# Instalar: .venv\\Scripts\\pip install pytest-timeout')],
-    [''],
-    [TXT('@pytest.mark.timeout('), NUM('5'), TXT(')   '), CMT('# falha se demorar mais de 5 segundos')],
-    [KW('def '), DEF('test_loopback_nao_trava'), TXT('(pal_stlink):')],
-    [TXT('    result = UsartLoopbackTest().run(pal_stlink)')],
-    [TXT('    assert result.status != TestStatus.ERROR')],
-    [''],
-    [CMT('# Ou globalmente em pytest.ini:')],
-    [CMT('# [pytest]')],
-    [CMT('# timeout = 30    ; todos os testes têm limite de 30 s')],
-])
+codigo(r'''
+# Instalar o plugin uma vez: .venv\Scripts\pip install pytest-timeout
+
+@pytest.mark.timeout(5)   # falha se demorar mais de 5 segundos
+def test_loopback_nao_trava(pal_stlink):
+    result = UsartLoopbackTest().run(pal_stlink)   # roda o loopback na placa real
+    assert result.status != TestStatus.ERROR       # pode reprovar, mas não quebrar
+
+# Ou globalmente em pytest.ini:
+# [pytest]
+# timeout = 30    ; todos os testes têm limite de 30 s
+''')
 
 h3('@pytest.mark.skip e skipif')
 
-code_block([
-    [TXT('@pytest.mark.skip(reason='), STR('"ainda não implementado"'), TXT(')')],
-    [KW('def '), DEF('test_exportar_pdf'), TXT('():  ...')],
-    [''],
-    [TXT('@pytest.mark.skipif(sys.platform == '), STR('"win32"'), TXT(', reason='), STR('"só Linux"'), TXT(')')],
-    [KW('def '), DEF('test_ftdi_url'), TXT('():  ...')],
-    [''],
-    [CMT('# Mark customizado (registrado em conftest.py):')],
-    [TXT('@pytest.mark.hardware')],
-    [KW('def '), DEF('test_led_real'), TXT('(pal_stlink):')],
-    [TXT('    result = LedTest().run(pal_stlink)')],
-    [TXT('    assert result.status == TestStatus.PASS')],
-])
+codigo(r'''
+@pytest.mark.skip(reason="ainda não implementado")   # nunca roda; mostra o motivo
+def test_exportar_pdf():  ...
+
+@pytest.mark.skipif(sys.platform == "win32", reason="só Linux")  # pula no Windows
+def test_ftdi_url():  ...
+
+# Mark customizado (registrado em conftest.py): marca testes que precisam da placa
+@pytest.mark.hardware
+# pal_stlink = acesso ao chip real pelo ST-Link
+def test_led_real(pal_stlink):
+    result = LedTest().run(pal_stlink)
+    assert result.status == TestStatus.PASS
+''')
 
 h2('10.5 Assertions')
 
-code_block([
-    [CMT('# assert puro — o mais comum:')],
-    [TXT('assert result.status  == TestStatus.PASS')],
-    [TXT('assert result.measured == '), NUM('0x421')],
-    [TXT('assert '), STR('"1000"'), KW(' in '), TXT('result.message')],
-    [''],
-    [CMT('# pytest.raises — verificar exceção:')],
-    [KW('def '), DEF('test_sem_placa'), TXT('():')],
-    [TXT('    set_active_board('), KW('None'), TXT(')')],
-    [KW('    with '), TXT('pytest.raises(RuntimeError, match='), STR('"Nenhuma placa"'), TXT('):')],
-    [TXT('        get_active_board()')],
-    [''],
-    [CMT('# pytest.approx — floats com tolerância:')],
-    [TXT('assert freq_medida == pytest.approx('), NUM('1000.0'), TXT(', rel='), NUM('0.01'), TXT(')')],
-    [CMT('                                              # ±1% de tolerância')],
-], caption='As três formas de assertion mais usadas')
+codigo(r'''
+# assert puro — o mais comum: se a condição for falsa, o teste falha
+assert result.status  == TestStatus.PASS
+assert result.measured == 0x421           # valor medido igual ao esperado
+assert "1000" in result.message           # a mensagem contém o texto "1000"
+
+# pytest.raises — verificar que o código DÁ erro quando deve:
+def test_sem_placa():
+    set_active_board(None)                # simula "nenhuma placa escolhida"
+    # o bloco "with" só passa se get_active_board() lançar RuntimeError
+    with pytest.raises(RuntimeError, match="Nenhuma placa"):
+        get_active_board()
+
+# pytest.approx — números com casas decimais nunca são exatos; compare com
+# tolerância:
+assert freq_medida == pytest.approx(1000.0, rel=0.01)
+                                              # ±1% de tolerância
+''', caption='As três formas de assertion mais usadas')
 
 h2('10.6 Testando código com threads — Filas')
 
@@ -1796,49 +1909,50 @@ para(
     space_after=6
 )
 
-code_block([
-    [KW('import '), TXT('queue')],
-    [''],
-    [KW('def '), DEF('test_runner_emite_resultado'), TXT('(svd):')],
-    [KW('    from '), TXT('app.services.runner '), KW('import '), TXT('TestRunnerService')],
-    [KW('    from '), TXT('boards.nucleo_f446re '), KW('import '), TXT('BOARD')],
-    [''],
-    [TXT('    mem  = FakeMemory({'), NUM('0xE0042000'), TXT(': '), NUM('0x10000421'), TXT('})')],
-    [TXT('    pal  = PeripheralAccessLayer(mem, svd)')],
-    [TXT('    fila = queue.Queue()')],
-    [''],
-    [TXT('    svc = TestRunnerService()')],
-    [TXT('    svc.result_ready.connect(fila.put)       '), CMT('# sinal Qt -> fila Python')],
-    [TXT('    svc.start(pal, BOARD)')],
-    [''],
-    [TXT('    primeiro = fila.get(timeout='), NUM('5'), TXT(')           '), CMT('# aguarda até 5 s')],
-    [TXT('    assert primeiro.name   == '), STR('"DeviceId"')],
-    [TXT('    assert primeiro.status == TestStatus.PASS')],
-], caption='queue.Queue como ponte entre thread do runner e thread do teste')
+codigo(r'''
+import queue    # fila segura para passar dados entre threads
+
+def test_runner_emite_resultado(svd):
+    from app.services.runner import TestRunnerService
+    from boards.nucleo_f446re import BOARD
+
+    mem  = FakeMemory({0xE0042000: 0x10000421})   # memória falsa com o ID do F446
+    pal  = PeripheralAccessLayer(mem, svd)
+    fila = queue.Queue()
+
+    svc = TestRunnerService()                # roda os testes numa thread separada
+    # cada resultado (sinal Qt) entra na fila
+    svc.result_ready.connect(fila.put)
+    svc.start(pal, BOARD)
+
+    primeiro = fila.get(timeout=5)           # espera o 1º resultado por até 5 s
+    assert primeiro.name   == "DeviceId"
+    assert primeiro.status == TestStatus.PASS
+''', caption='queue.Queue como ponte entre thread do runner e thread do teste')
 
 h2('10.7 Linha de comando')
 
-code(
-    '$env:PYTHONPATH = "src"\n'
-    '\n'
-    '# Rodar todos os testes unitários\n'
-    '.venv\\Scripts\\python.exe -m pytest tests/unit/ -v\n'
-    '\n'
-    '# Só os testes cujo nome contém "led"\n'
-    '.venv\\Scripts\\python.exe -m pytest tests/unit/ -k "led" -v\n'
-    '\n'
-    '# Parar no primeiro erro\n'
-    '.venv\\Scripts\\python.exe -m pytest tests/unit/ -x\n'
-    '\n'
-    '# Mostrar os 5 testes mais lentos\n'
-    '.venv\\Scripts\\python.exe -m pytest tests/unit/ --durations=5\n'
-    '\n'
-    '# Com hardware ST-Link (opção customizada do projeto)\n'
-    '.venv\\Scripts\\python.exe -m pytest tests/hardware/ --stlink -v\n'
-    '\n'
-    '# Só testes sem hardware\n'
-    '.venv\\Scripts\\python.exe -m pytest tests/ -m "not hardware"'
-)
+codigo(r'''
+$env:PYTHONPATH = "src"
+
+# Rodar todos os testes unitários
+.venv\Scripts\python.exe -m pytest tests/unit/ -v
+
+# Só os testes cujo nome contém "led"
+.venv\Scripts\python.exe -m pytest tests/unit/ -k "led" -v
+
+# Parar no primeiro erro
+.venv\Scripts\python.exe -m pytest tests/unit/ -x
+
+# Mostrar os 5 testes mais lentos
+.venv\Scripts\python.exe -m pytest tests/unit/ --durations=5
+
+# Com hardware ST-Link (opção customizada do projeto)
+.venv\Scripts\python.exe -m pytest tests/hardware/ --stlink -v
+
+# Só testes sem hardware
+.venv\Scripts\python.exe -m pytest tests/ -m "not hardware"
+''')
 
 h2('10.8 As duas camadas no projeto')
 
@@ -1883,43 +1997,46 @@ bullet('Rodar automaticamente em CI sem hardware')
 doc.add_paragraph()
 para('Crie o arquivo  tests/unit/test_meu_teste.py:')
 
-code_block([
-    [KW('from '), TXT('pathlib '), KW('import '), TXT('Path')],
-    [KW('import '), TXT('pytest')],
-    [KW('from '), TXT('core.board.config '), KW('import '), TXT('set_active_board')],
-    [KW('from '), TXT('core.pal.access '), KW('import '), TXT('PeripheralAccessLayer')],
-    [KW('from '), TXT('core.svd.parser '), KW('import '), TXT('parse')],
-    [''],
-    [KW('class '), DEF('FakeMemory'), TXT(':')],
-    [KW('    def '), DEF('__init__'), TXT('(self): self._mem = {}')],
-    [KW('    def '), DEF('read_mem32'), TXT('(self, addr): '), KW('return '), TXT('self._mem.get(addr & ~'), NUM('3'), TXT(', '), NUM('0'), TXT(')')],
-    [KW('    def '), DEF('write_mem32'), TXT('(self, addr, value): self._mem[addr & ~'), NUM('3'), TXT('] = value & '), NUM('0xFFFFFFFF')],
-    [''],
-    [CMT('# Fixture obrigatória para testes que usam get_active_board()')],
-    [TXT('@pytest.fixture(autouse='), KW('True'), TXT(')')],
-    [KW('def '), DEF('board'), TXT('():')],
-    [KW('    from '), TXT('boards.nucleo_f446re '), KW('import '), TXT('BOARD')],
-    [TXT('    set_active_board(BOARD)')],
-    [''],
-    [TXT('@pytest.fixture')],
-    [KW('def '), DEF('pal'), TXT('():')],
-    [TXT('    svd = parse(Path('), STR('"devices/stm32f446/STM32F446.svd"'), TXT('))')],
-    [KW('    return '), TXT('PeripheralAccessLayer(FakeMemory(), svd)')],
-    [''],
-    [KW('def '), DEF('test_led_passa'), TXT('(pal):')],
-    [TXT('    pal.modify_field('), STR('"RCC"'), TXT(', '), STR('"AHB1ENR"'), TXT(', '), STR('"GPIOAEN"'), TXT(', '), NUM('1'), TXT(')')],
-    [KW('    from '), TXT('meu_teste '), KW('import '), TXT('LedVerificacaoTest')],
-    [KW('    from '), TXT('tests_builtin.base '), KW('import '), TXT('TestStatus')],
-    [TXT('    result = LedVerificacaoTest().run(pal)')],
-    [CMT('    # Pode passar ou falhar dependendo do FakeMemory')],
-    [TXT('    assert result.status ', ), KW('in'), TXT(' (TestStatus.PASS, TestStatus.FAIL)')],
-], caption='tests/unit/test_meu_teste.py')
+codigo(r'''
+from pathlib import Path
+import pytest
+from core.board.config import set_active_board
+from core.pal.access import PeripheralAccessLayer
+from core.svd.parser import parse
+
+class FakeMemory:
+    """Memória de mentira: um dicionário endereço -> valor no lugar do chip."""
+    def __init__(self): self._mem = {}
+    def read_mem32(self, addr): return self._mem.get(addr & ~3, 0)   # vazio = 0
+    def write_mem32(self, addr, value): self._mem[addr & ~3] = value & 0xFFFFFFFF
+
+# Fixture obrigatória para testes que usam get_active_board()
+@pytest.fixture(autouse=True)        # autouse: vale para todos os testes do arquivo
+def board():
+    from boards.nucleo_f446re import BOARD
+    set_active_board(BOARD)          # faz o papel da escolha de placa na GUI
+
+@pytest.fixture
+def pal():
+    svd = parse(Path("devices/stm32f446/STM32F446.svd"))   # nomes dos registradores
+    return PeripheralAccessLayer(FakeMemory(), svd)         # pal sem hardware
+
+def test_led_passa(pal):
+    pal.modify_field("RCC", "AHB1ENR", "GPIOAEN", 1)
+    from meu_teste import LedVerificacaoTest
+    from tests_builtin.base import TestStatus
+    result = LedVerificacaoTest().run(pal)      # roda o seu teste na memória falsa
+    # Pode passar ou falhar dependendo do FakeMemory
+    # não pode dar ERROR
+    assert result.status in (TestStatus.PASS, TestStatus.FAIL)
+''', caption='tests/unit/test_meu_teste.py')
 
 para('Para rodar os testes unitários:')
-code(
-    '$env:PYTHONPATH = "src"\n'
-    '.venv\\Scripts\\python.exe -m pytest tests/unit/ -v'
-)
+codigo(r'''
+# Diz ao Python onde está o código e roda os testes sem hardware (-v = um por linha)
+$env:PYTHONPATH = "src"
+.venv\Scripts\python.exe -m pytest tests/unit/ -v
+''')
 
 quebra()
 
@@ -1959,20 +2076,20 @@ table(
 )
 
 h2('12.2 Como funciona')
-code(
-    ' PC (Python)                                   STM32 (RAM)\n'
-    ' 1. reset_and_halt + configura clock/GPIO      (clocks no estado de reset)\n'
-    ' 2. carrega stub.bin e confere  ---- SWD ----> 0x24000000  código do stub\n'
-    ' 3. preenche a caixa de correio ---- SWD ----> 0x24004000  parâmetros + fila\n'
-    ' 4. PC = entrada, SP = topo, resume\n'
-    '                                               stub roda a 64 MHz: varre os\n'
-    '                                               baud rates, grava RX_BUF e um\n'
-    '                                               registro por passo na fila\n'
-    ' 5. RingReader.drain()  <------- SWD --------- head/tail da fila\n'
-    '    -> queue.Queue -> thread de análise (analyze_ber...)\n'
-    ' 6. stub termina em BKPT -> núcleo para -> host confere STATUS\n'
-    ' 7. reset -> firmware do produto volta a rodar'
-)
+codigo(r'''
+ PC (Python)                                   STM32 (RAM)
+ 1. reset_and_halt + configura clock/GPIO      (clocks no estado de reset)
+ 2. carrega stub.bin e confere  ---- SWD ----> 0x24000000  código do stub
+ 3. preenche a caixa de correio ---- SWD ----> 0x24004000  parâmetros + fila
+ 4. PC = entrada, SP = topo, resume
+                                               stub roda a 64 MHz: varre os
+                                               baud rates, grava RX_BUF e um
+                                               registro por passo na fila
+ 5. RingReader.drain()  <------- SWD --------- head/tail da fila
+    -> queue.Queue -> thread de análise (analyze_ber...)
+ 6. stub termina em BKPT -> núcleo para -> host confere STATUS
+ 7. reset -> firmware do produto volta a rodar
+''')
 
 h2('12.3 Prova de conceito: velocidade máxima do USART (NUCLEO-H743ZI)')
 para(
@@ -1981,20 +2098,19 @@ para(
     '8 Mbaud (f/8 com OVER8).',
     space_after=6
 )
-code(
-    'python tools/agent_usart_sweep.py --bytes 4096',
-    caption='Rodar a partir da raiz do repositório, com a placa ligada ao STLINK-V3'
-)
-code(
-    '   baud     real    rx/tx    erros ORE FE NE  BER       efetivo     efic.\n'
-    ' 115200   115108  4096/4096   0    0   0  0  0.00e+00  0.115 Mb/s  100%  OK\n'
-    '1000000  1000000  4096/4096   0    0   0  0  0.00e+00  1.000 Mb/s  100%  OK\n'
-    '4000000  4000000  4096/4096   0    0   0  0  0.00e+00  3.999 Mb/s  100%  OK\n'
-    '6400000  6400000  4096/4096   0    0   0  0  0.00e+00  6.398 Mb/s  100%  OK\n'
-    '8000000  8000000  4096/4096   0    0   0  0  0.00e+00  6.725 Mb/s   84%  OK\n'
-    'Maior baud sem erro: 8000000 (real 8000000), taxa efetiva 6.725 Mb/s em 6.09 ms',
-    caption='Saída na bancada (colunas condensadas, linhas intermediárias omitidas)'
-)
+codigo(r'''
+# Varre os baud rates com 4096 bytes por velocidade (placa conectada pelo ST-Link)
+python tools/agent_usart_sweep.py --bytes 4096
+''', caption='Rodar a partir da raiz do repositório, com a placa ligada ao STLINK-V3')
+codigo(r'''
+   baud     real    rx/tx    erros ORE FE NE  BER       efetivo     efic.
+ 115200   115108  4096/4096   0    0   0  0  0.00e+00  0.115 Mb/s  100%  OK
+1000000  1000000  4096/4096   0    0   0  0  0.00e+00  1.000 Mb/s  100%  OK
+4000000  4000000  4096/4096   0    0   0  0  0.00e+00  3.999 Mb/s  100%  OK
+6400000  6400000  4096/4096   0    0   0  0  0.00e+00  6.398 Mb/s  100%  OK
+8000000  8000000  4096/4096   0    0   0  0  0.00e+00  6.725 Mb/s   84%  OK
+Maior baud sem erro: 8000000 (real 8000000), taxa efetiva 6.725 Mb/s em 6.09 ms
+''', caption='Saída na bancada (colunas condensadas, linhas intermediárias omitidas)')
 bullet('real — baud rate obtido com o divisor inteiro do BRR (ex.: 921600 vira 927536)')
 bullet('erros / ORE / FE / NE — bytes diferentes do padrão, overrun, erro de quadro e ruído')
 bullet('BER — calculado pelo analyze_ber comparando RX_BUF com o padrão enviado')
@@ -2003,26 +2119,27 @@ bullet('efic. abaixo de 100% — o stub não alimentou a FIFO a tempo: limite do
        '(64 MHz, código na AXI SRAM), não do barramento')
 
 h2('12.4 Usando o agente no seu código')
-code_block([
-    [KW('import '), TXT('queue, threading')],
-    [KW('from '), TXT('adapters.stlink.adiv5 '), KW('import '), TXT('StLinkADIv5')],
-    [KW('from '), TXT('core.agent '), KW('import '), TXT('run_sweep, max_reliable_baud')],
-    '',
-    [TXT('q = queue.Queue()')],
-    [KW('def '), DEF('analisar'), TXT('():')],
-    [KW('    while '), TXT('(r := q.get()) '), KW('is not None'), TXT(':     '),
-     CMT('# chega enquanto o stub roda')],
-    [TXT('        print(r.baud_nominal, r.ok, r.ber.value)')],
-    [TXT('threading.Thread(target=analisar, daemon='), KW('True'), TXT(').start()')],
-    '',
-    [KW('with '), TXT('StLinkADIv5(target='), STR('"stm32h743xx"'), TXT(', mode='),
-     STR('"under-reset"'), TXT(') '), KW('as '), TXT('t:')],
-    [TXT('    t.reset_and_halt()                  '), CMT('# clocks no estado de reset')],
-    [TXT('    res = run_sweep(t, n_bytes='), NUM('1024'), TXT(', out=q)')],
-    [TXT('    t.reset_system()                    '), CMT('# firmware volta a rodar')],
-    '',
-    [TXT('melhor = max_reliable_baud(res)        '), CMT('# maior baud sem erro')],
-], caption='Varredura com análise em paralelo pela fila')
+codigo(r'''
+import queue, threading
+from adapters.stlink.adiv5 import StLinkADIv5
+from core.agent import run_sweep, max_reliable_baud
+
+# resultados chegam aqui, um por velocidade
+q = queue.Queue()
+def analisar():
+    # chega enquanto o stub roda; None = acabou
+    while (r := q.get()) is not None:
+        print(r.baud_nominal, r.ok, r.ber.value)
+threading.Thread(target=analisar, daemon=True).start()   # análise em paralelo
+
+with StLinkADIv5(target="stm32h743xx", mode="under-reset") as t:   # abre o ST-Link
+    t.reset_and_halt()                  # para o chip logo após o reset
+    # carrega o stub na RAM e varre os bauds
+    res = run_sweep(t, n_bytes=1024, out=q)
+    t.reset_system()                    # reset: o firmware do produto volta a rodar
+
+melhor = max_reliable_baud(res)        # maior baud sem erro
+''', caption='Varredura com análise em paralelo pela fila')
 
 h2('12.5 Criando um novo stub')
 table(
@@ -2163,29 +2280,28 @@ table(
 )
 
 h2('13.4 Usando nos testes')
-code_block([
-    [KW('from '), TXT('core.analysis '), KW('import '), TXT('MeasurementSet, analyze_frequency')],
-    [KW('from '), TXT('core.instruments.roles '), KW('import '), TXT('get_oscilloscope')],
-    '',
-    [KW('def '), DEF('_run'), TXT('(self, pal) -> TestResult:')],
-    [TXT('    osc = get_oscilloscope('), STR('"osc"'), TXT(')')],
-    [KW('    if '), TXT('osc '), KW('is None'), TXT(':          '),
-     CMT('# sem aparelho: SKIP, não FAIL')],
-    [KW('        return '), TXT('self._skip('), STR('"Osciloscópio não conectado"'), TXT(')')],
-    [TXT('    osc.configure_channel('), NUM('1'), TXT(', scale_v='), NUM('1.0'), TXT(')')],
-    [TXT('    osc.set_timebase('), NUM('100e-9'), TXT(')')],
-    [TXT('    osc.set_edge_trigger('), NUM('1'), TXT(', level_v='), NUM('1.65'), TXT(')')],
-    [TXT('    osc.acquire_single(timeout_s='), NUM('3'), TXT(')        '),
-     CMT('# arma e espera o disparo')],
-    [TXT('    wf = osc.get_waveform('), NUM('1'), TXT(')                  '),
-     CMT('# volts + dt (s)')],
-    '',
-    [TXT('    ms = MeasurementSet()')],
-    [TXT('    ms.add(analyze_frequency('), STR('"f"'), TXT(', wf.edges('), NUM('1.65'),
-     TXT('), '), NUM('4e6'), TXT('))')],
-    [TXT('    f_auto = osc.measure('), STR('"frequency"'), TXT(', '), NUM('1'), TXT(')  '),
-     CMT('# medida do próprio aparelho')],
-], caption='Osciloscópio dentro de um teste')
+codigo(r'''
+from core.analysis import MeasurementSet, analyze_frequency
+from core.instruments.roles import get_oscilloscope
+
+def _run(self, pal) -> TestResult:
+    osc = get_oscilloscope("osc")         # osciloscópio cadastrado com o nome "osc"
+    if osc is None:          # sem aparelho: SKIP, não FAIL
+        return self._skip("Osciloscópio não conectado")
+    osc.configure_channel(1, scale_v=1.0)        # canal 1 a 1 V por divisão
+    osc.set_timebase(100e-9)                     # 100 ns por divisão
+    # dispara quando o sinal cruza 1,65 V
+    osc.set_edge_trigger(1, level_v=1.65)
+    osc.acquire_single(timeout_s=3)        # arma e espera o disparo
+    # forma de onda: volts + intervalo dt (s)
+    wf = osc.get_waveform(1)
+
+    ms = MeasurementSet()                     # conjunto de medidas com limites
+    # frequência calculada pelas bordas que cruzam 1,65 V; nominal 4 MHz
+    ms.add(analyze_frequency("f", wf.edges(1.65), 4e6))
+    # medida do próprio aparelho, para comparar
+    f_auto = osc.measure("frequency", 1)
+''', caption='Osciloscópio dentro de um teste')
 para(
     'wf.edges(nível) devolve os instantes de cada borda, com interpolação linear entre amostras. '
     'Essa lista alimenta diretamente analyze_frequency, analyze_timing e analyze_jitter, com os '
@@ -2302,6 +2418,12 @@ table(
     titulo='Blocos de TESTES_PLATAFORMA (BLOCOS e IO)',
 )
 para(
+    'A biblioteca também tem as categorias Firmware (análise do firmware rodando pelo .elf, '
+    'seção 17) e Robustez (brown-out, queda de energia na gravação e glitch em entrada, com '
+    'fonte e gerador SCPI). Elas aparecem agrupadas no "+ Adicionar teste...".',
+    space_after=6
+)
+para(
     'Os blocos de GPIO são montados com o testbench modular (seção 15): estímulo, drivers, '
     'monitores e decisões reutilizáveis.',
     space_after=6
@@ -2309,7 +2431,8 @@ para(
 table(
     ['Bloco', 'Resultado'],
     [
-        ['UART half-duplex, USART3', 'PASS a 115200 e a 2 Mbaud, BER 0'],
+        ['UART half-duplex, USART3', 'PASS a 115200 (64/64 bytes). A 2 Mbaud: PASS antes; em '
+                                     '14/12/2026, 63/64 bytes (1º byte 0xF7→0xFF) — a investigar'],
         ['I2C1, varredura', 'PASS: barramento livre, nenhum dispositivo na Nucleo'],
         ['SPI1, loopback', 'Transfere; sem o jumper D11→D12, MISO fica em 0 (FAIL esperado)'],
         ['FDCAN1, loopback interno', 'PASS: 8 quadros a 500 kbit/s, TEC=0, REC=0'],
@@ -2356,31 +2479,27 @@ para(
 )
 
 h2('14.4 Escrevendo um bloco')
-code_block([
-    [KW('from '), TXT('tests_builtin.base '), KW('import '), TXT('BuiltinTest, TestResult')],
-    [KW('from '), TXT('tests_builtin.params '), KW('import '), TXT('Int, Periph, Signals')],
-    '',
-    [KW('class '), DEF('MeuBloco'), TXT('(BuiltinTest):')],
-    [TXT('    name        = '), STR('"UART — Eco simples"')],
-    [TXT('    category    = '), STR('"UART"'), TXT('              '),
-     CMT('# grupo na biblioteca')],
-    [TXT('    description = '), STR('"Envia um byte e espera o eco"')],
-    [TXT('    params = {')],
-    [TXT('        '), STR('"periferico"'), TXT(': Periph('), STR('"Periférico"'), TXT(', ('),
-     STR('"UART"'), TXT(',)),')],
-    [TXT('        '), STR('"baud"'), TXT(':       Int('), STR('"Baud rate"'), TXT(', '),
-     NUM('115200'), TXT(', minimum='), NUM('300'), TXT(', maximum='), NUM('12_000_000'),
-     TXT('),')],
-    [TXT('        '), STR('"led"'), TXT(':        Signals('), STR('"LED de status"'),
-     TXT(', max_count='), NUM('1'), TXT('),')],
-    [TXT('    }')],
-    '',
-    [KW('    def '), DEF('_run'), TXT('(self, pal) -> TestResult:')],
-    [TXT('        tx = self.p.periferico.pin('), STR('"TX"'), TXT(')   '),
-     CMT('# Signal: .port .pin .af')],
-    [TXT('        led = self.p.led['), NUM('0'), TXT(']')],
-    [TXT('        ...                                  '), CMT('# use hal.uart.Uart')],
-], caption='Bloco com parâmetros: aparece sozinho na biblioteca')
+codigo(r'''
+from tests_builtin.base import BuiltinTest, TestResult
+from tests_builtin.params import Int, Periph, Signals
+
+class MeuBloco(BuiltinTest):
+    name        = "UART — Eco simples"
+    category    = "UART"              # grupo na biblioteca
+    description = "Envia um byte e espera o eco"
+    # Cada parâmetro vira um campo no formulário do Plano de testes
+    params = {
+        "periferico": Periph("Periférico", ("UART",)),     # só as UARTs do projeto
+        "baud":       Int("Baud rate", 115200, minimum=300, maximum=12_000_000),
+        "led":        Signals("LED de status", max_count=1),   # 1 pino do Pinout
+    }
+
+    def _run(self, pal) -> TestResult:
+        # self.p traz os valores escolhidos no formulário
+        tx = self.p.periferico.pin("TX")   # pino TX do periférico: .port .pin .af
+        led = self.p.led[0]                # o pino escolhido para o LED
+        ...                                # aqui entra o teste (use hal.uart.Uart)
+''', caption='Bloco com parâmetros: aparece sozinho na biblioteca')
 table(
     ['Parâmetro', 'No formulário', 'No teste (self.p.<nome>)'],
     [
@@ -2466,30 +2585,29 @@ table(
 )
 
 h2('15.3 Exemplo: o Piscar LED montado')
-code_block([
-    [KW('from '), TXT('testbench '), KW('import '), TXT('ComposedTest, Testbench')],
-    [KW('from '), TXT('testbench.decision '), KW('import '), TXT('FollowsDrive')],
-    [KW('from '), TXT('testbench.gpio '), KW('import '), TXT('GpioLatchMonitor, GpioOutputDriver')],
-    [KW('from '), TXT('testbench.stimulus '), KW('import '), TXT('Toggle')],
-    '',
-    [KW('class '), DEF('PiscarLed'), TXT('(ComposedTest):')],
-    [TXT('    params = { ... }                      '), CMT('# pinos, ciclos, periodo_ms, sequencial')],
-    '',
-    [KW('    def '), DEF('build'), TXT('(self) -> Testbench:')],
-    [TXT('        drivers  = [GpioOutputDriver(s, initial='), KW('False'),
-     TXT(') '), KW('for '), TXT('s '), KW('in '), TXT('self.p.pinos]')],
-    [TXT('        monitors = [GpioLatchMonitor(s) '), KW('for '), TXT('s '), KW('in '),
-     TXT('self.p.pinos]')],
-    [KW('        return '), TXT('Testbench(')],
-    [TXT('            drivers=drivers, monitors=monitors,')],
-    [TXT('            stimulus=Toggle([d.name '), KW('for '), TXT('d '), KW('in '),
-     TXT('drivers], self.p.ciclos,')],
-    [TXT('                            self.p.periodo_ms / '), NUM('1000'),
-     TXT(', self.p.sequencial),')],
-    [TXT('            decisions=[FollowsDrive(m.name, d.name, label=s.name)')],
-    [TXT('                       '), KW('for '), TXT('d, m, s '), KW('in '),
-     TXT('zip(drivers, monitors, self.p.pinos)]),')],
-], caption='TESTES_PLATAFORMA/IO/piscar_led.py — só monta a bancada; executar e restaurar é do framework')
+codigo(r'''
+from testbench import ComposedTest, Testbench
+from testbench.decision import FollowsDrive
+from testbench.gpio import GpioLatchMonitor, GpioOutputDriver
+from testbench.stimulus import Toggle
+
+class PiscarLed(ComposedTest):
+    params = { ... }                      # pinos, ciclos, periodo_ms, sequencial
+
+    # só descreve a bancada; o framework executa
+    def build(self) -> Testbench:
+        # driver = quem mexe no pino (um por LED); monitor = quem observa o pino
+        drivers  = [GpioOutputDriver(s, initial=False) for s in self.p.pinos]
+        monitors = [GpioLatchMonitor(s) for s in self.p.pinos]
+        return Testbench(
+            drivers=drivers, monitors=monitors,
+            # estímulo: liga e desliga cada driver N vezes, no período escolhido
+            stimulus=Toggle([d.name for d in drivers], self.p.ciclos,
+                            self.p.periodo_ms / 1000, self.p.sequencial),
+            # decisão: o pino observado tem que seguir o que o driver mandou
+            decisions=[FollowsDrive(m.name, d.name, label=s.name)
+                       for d, m, s in zip(drivers, monitors, self.p.pinos)]),
+''', caption='TESTES_PLATAFORMA/IO/piscar_led.py — só monta a bancada; executar e restaurar é do framework')
 table(
     ['Script', 'Estímulo', 'Drivers', 'Monitores', 'Decisão'],
     [
@@ -2512,28 +2630,27 @@ para(
 )
 
 h2('15.4 Escrevendo um driver, um monitor ou uma decisão')
-code_block([
-    [KW('from '), TXT('testbench '), KW('import '), TXT('Decision, Driver, Monitor, Verdict')],
-    '',
-    [KW('class '), DEF('DacDriver'), TXT('(Driver):            '), CMT('# aplica tensão no DAC')],
-    [KW('    def '), DEF('__init__'), TXT('(self, canal): self.name = '), STR('f"dac:{canal}"'),
-     TXT('; self.canal = canal')],
-    [KW('    def '), DEF('setup'), TXT('(self, pal): ...       '), CMT('# salva estado, liga o DAC')],
-    [KW('    def '), DEF('apply'), TXT('(self, pal, volts): ...'), CMT('# escreve o código no DHR12R')],
-    [KW('    def '), DEF('teardown'), TXT('(self, pal): ...    '), CMT('# restaura')],
-    '',
-    [KW('class '), DEF('AdcMonitor'), TXT('(Monitor):          '), CMT('# lê o ADC a cada passo')],
-    [KW('    def '), DEF('sample'), TXT('(self, pal) -> float: ...')],
-    '',
-    [KW('class '), DEF('DentroDaFaixa'), TXT('(Decision):       '), CMT('# decide pelo Trace')],
-    [KW('    def '), DEF('evaluate'), TXT('(self, trace) -> Verdict:')],
-    [TXT('        erro = max(abs(o - d) '), KW('for '), TXT('d, o, _ '), KW('in '),
-     TXT('trace.pairs('), STR('"dac:1"'), TXT(', '), STR('"adc:1"'), TXT('))')],
-    [TXT('        m = Measurement('), STR('"adc_erro_v"'), TXT(', erro, '), STR('"V"'),
-     TXT(', limit_max='), NUM('0.05'), TXT(')')],
-    [KW('        return '), TXT('Verdict(erro < '), NUM('0.05'), TXT(', '),
-     STR('f"erro máx {erro:.3f} V"'), TXT(', [m])')],
-], caption='Esqueleto de componentes novos (ex.: DAC → ADC em loopback)')
+codigo(r'''
+from testbench import Decision, Driver, Monitor, Verdict
+
+class DacDriver(Driver):            # driver: aplica o estímulo (tensão no DAC)
+    def __init__(self, canal): self.name = f"dac:{canal}"; self.canal = canal
+    def setup(self, pal): ...       # antes: salva o estado e liga o DAC
+    def apply(self, pal, volts): ...  # a cada passo: escreve o código no DHR12R
+    def teardown(self, pal): ...    # no fim: restaura o que mudou
+
+# monitor: observa a saída (lê o ADC a cada passo)
+class AdcMonitor(Monitor):
+    def sample(self, pal) -> float: ...
+
+class DentroDaFaixa(Decision):       # decisão: julga o registro (Trace) da execução
+    def evaluate(self, trace) -> Verdict:
+        # maior diferença entre o que o DAC mandou (d) e o que o ADC leu (o)
+        erro = max(abs(o - d) for d, o, _ in trace.pairs("dac:1", "adc:1"))
+        m = Measurement("adc_erro_v", erro, "V", limit_max=0.05)   # limite de 50 mV
+        # passou? + motivo
+        return Verdict(erro < 0.05, f"erro máx {erro:.3f} V", [m])
+''', caption='Esqueleto de componentes novos (ex.: DAC → ADC em loopback)')
 table(
     ['Regra', 'Por quê'],
     [
@@ -2618,8 +2735,8 @@ para(
     space_after=6
 )
 figura('gui_logs.png',
-       'Janela de logs: (1) filtro por nível e busca; (2) registros; (3) detalhe com traceback; '
-       '(4) salvar e limpar (exemplo)')
+       'Janela de logs da sessão na NUCLEO-H753ZI: (1) filtro por nível e busca; (2) registros; '
+       '(3) detalhe do registro selecionado; (4) salvar e limpar')
 table(
     ['Ação', 'Efeito'],
     [
@@ -2642,13 +2759,285 @@ box(
     title_color=AZUL_MEDIO
 )
 
+h2('16.4 Detalhes do resultado, gráficos e zoom')
+para(
+    'Clique numa linha da tabela de resultados (ou num teste do plano, na aba Testes) para ver '
+    'os detalhes embaixo: descrição do bloco, parâmetros usados e o último resultado, com cada '
+    'métrica, o limite, a margem e a origem do limite. Os gráficos que o teste gerou (os mesmos '
+    'do relatório) aparecem no fim.',
+    space_after=6
+)
+figura('gui_detalhe_resultado.png',
+       'Detalhes do teste "Temperatura e modo" na NUCLEO-H753ZI: (1) resultados; (2) métricas e '
+       'série de g_temp_c lida com o firmware rodando, com os limites do parâmetro')
+para(
+    'Clique no gráfico ou em "(abrir com zoom)" para abrir a janela de zoom. Na linha do tempo, '
+    'a roda do mouse amplia no ponto do cursor, arrastar desloca, duplo clique mostra tudo e, '
+    'passando o mouse num trecho, aparecem o início e a duração. Nos demais gráficos (linha, '
+    'barras, histograma), a roda amplia o desenho.',
+    space_after=6
+)
+figura('gui_zoom_linha_do_tempo.png',
+       'Zoom da linha do tempo medida na placa: funções do principal (azul) e interrupções '
+       '(laranja) numa janela de 3 ms')
+box(
+    'Traços curtos na linha do tempo são o esperado: cada interrupção dura poucos microssegundos\n'
+    '(na figura, o SysTick leva de 2 a 3,5 µs) e, na escala de milissegundos, vira um traço.\n'
+    'Com zoom aparece a duração de cada entrada.',
+    fill='E8F4F8',
+    title='  Linhas ou traços?',
+    title_color=AZUL_MEDIO
+)
+h3('Limpar resultados')
+para(
+    'Botão direito na tabela de resultados → "Limpar resultados" esvazia a tabela, o painel de '
+    'detalhes, o placar e os resultados guardados para o relatório, para começar uma rodada '
+    'nova sem misturar execuções. A opção fica desabilitada durante uma execução e com a tabela '
+    'vazia. Os logs da sessão não são apagados (use "Limpar" na janela de logs).',
+    space_after=6
+)
+figura('gui_limpar_resultados.png',
+       'Botão direito na tabela de resultados: (1) "Limpar resultados"', largura_cm=13)
+
+h2('16.5 Sugerir alteração no programa')
+para(
+    'O botão "Sugerir alteração", no canto da barra de menus (também em Ferramentas e no '
+    'Analisador de trace), abre uma janela para anotar o que mudar no programa. A tela de onde '
+    'a sugestão foi feita já vem preenchida. As sugestões ficam em sugestoes/sugestoes.md '
+    '(arquivo local, fora do git), com data, prioridade e estado (aberta, feita ou '
+    'descartada), e são tratadas na rodada seguinte de desenvolvimento.',
+    space_after=6
+)
+figura('gui_sugestao.png', 'Janela "Sugerir alteração" (exemplo de texto; nada foi salvo)',
+       largura_cm=10)
+
 quebra()
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# 17. ERROS COMUNS
+# 17. TESTES DE FIRMWARE
 # ══════════════════════════════════════════════════════════════════════════════
-h1('17. Erros Comuns e Como Resolver')
+h1('17. Testes de Firmware — Analisando o Firmware Rodando na Placa')
+
+para(
+    'Os capítulos anteriores testam o hardware: o teste mexe nos registradores e o firmware não '
+    'importa. A categoria Firmware faz o contrário: o firmware do produto roda normalmente e a '
+    'plataforma observa pela porta de debug, sem mudar o código. Ela lê variáveis, vê onde o '
+    'núcleo está, mede a carga de CPU e a linha do tempo das interrupções, vigia estouro de '
+    'vetor e de pilha e audita o binário. O que liga o endereço de cada variável e função ao '
+    'nome é o arquivo .elf do firmware, compilado com -g.',
+    space_after=8
+)
+
+h2('17.1 O que é preciso')
+table(
+    ['Item', 'Como'],
+    [
+        ['.elf do firmware', 'Campo "Firmware (.elf)" no editor do projeto, ou o parâmetro ".elf" de '
+                             'cada bloco. Compile em Debug (-g) para ter os tipos das variáveis'],
+        ['Firmware gravado', 'O mesmo .elf precisa estar na flash: o bloco "Identidade" confere byte a '
+                             'byte e acusa versão errada'],
+        ['Sonda', 'ST-Link ou J-Link (pyOCD). SWO para linha do tempo, vigias e acessos; J-Trace PRO '
+                  'para o histórico de instruções (ETM)'],
+        ['Clocks', 'Clock da CPU e do SWO: no projeto ou nos parâmetros. NUCLEO-H753ZI com HSI: '
+                   '64 MHz, SWO a 8 MHz com referência de 64 MHz'],
+    ],
+    widths=[3.5, 12.5],
+    titulo='Pré-requisitos dos blocos de firmware',
+)
+
+h2('17.2 Blocos disponíveis')
+table(
+    ['Bloco', 'O que faz', 'Placa'],
+    [
+        ['Identidade (flash × .elf)', 'Confere se a flash tem o firmware do .elf e a versão', 'sim'],
+        ['Estado (execução, falhas, reset)', 'Onde o núcleo está, registradores de falha (CFSR/HFSR) '
+         'com função:linha, causa do último reset; reconhece o trap do UBSan', 'sim'],
+        ['Variáveis com limites', 'Lê globais, static, campos de struct, vetores e ponteiros; série '
+         'no tempo com gráfico', 'sim'],
+        ['Taxa de contadores / Invariantes', 'Contadores por segundo; regras entre variáveis', 'sim'],
+        ['Console RTT / Console SWO', 'printf do firmware com hora de chegada', 'sim'],
+        ['Perfil de execução', 'Carga de CPU e funções mais executadas (amostras do PC)', 'sim'],
+        ['Linha do tempo (SWO)', 'Quando cada interrupção e função rodou; ISR longa, interrupção '
+         'perdida, principal sem rodar', 'sim'],
+        ['Concorrência (SWO e estática)', 'Quem lê e escreve cada variável; race entre interrupção '
+         'e principal', 'sim / não'],
+        ['Vigias de memória', 'Estouro de pilha e de vetor, ponteiro nulo, estado inválido, com '
+         'função:linha do culpado', 'sim'],
+        ['Monitor de heap', 'Vazamento (tendência do livre), mínimo e fragmentação', 'sim'],
+        ['RTOS (FreeRTOS)', 'Tarefas, pilha por tarefa, deadlock entre mutexes, inversão de '
+         'prioridade', 'sim'],
+        ['Virada de contador / RAM suja', 'Injeta o contador perto de 2³² / pinta a RAM e procura '
+         'variável sem inicialização', 'sim'],
+        ['Configuração do chip', 'Clock, wait states da flash, BOR, watchdog, periférico ligado sem '
+         'uso (pelo SVD)', 'sim'],
+        ['Auditoria estática do binário', 'Pilha no pior caso, bloqueio e watchdog em interrupção, '
+         'reentrância, retorno HAL ignorado, float sem FPU', 'não'],
+        ['Análise do código-fonte C', 'GCC com -Wall -Wextra -fanalyzer nos .c do projeto', 'não'],
+        ['Histórico de execução (J-Trace)', 'Últimas funções executadas antes de um travamento', 'sim'],
+    ],
+    widths=[4.6, 9.4, 2.0],
+    titulo='Blocos da categoria Firmware (TESTES_PLATAFORMA/FIRMWARE)',
+)
+para(
+    'O mapa completo "tipo de bug → bloco" e o protocolo de validação em bancada estão em '
+    'docs/analises_bugs_firmware.md. Blocos que dependem do Cortex-M (DWT, ITM/SWO, ETM, '
+    'registradores de falha) pulam com o motivo quando o alvo é ESP32 (escopo aberto, ver '
+    'docs/esp32_escopo.md).',
+    space_after=8
+)
+
+h2('17.3 Exemplo na NUCLEO-H753ZI')
+para(
+    'O plano da figura abaixo junta os blocos de hardware da NUCLEO-H753ZI e sete blocos de '
+    'firmware, aplicados ao firmware de demonstração (firmware_demo/demo.elf). Os parâmetros são '
+    'preenchidos no mesmo formulário dos outros blocos.',
+    space_after=6
+)
+figura('gui_plano_firmware.png',
+       'Plano com blocos de firmware: (1) instâncias; (2) parâmetros da "Linha do tempo (SWO)", '
+       'com os clocks da H753; (3) "+ Adicionar teste..."')
+table(
+    ['Instância', 'Resultado na placa (14/12/2026)'],
+    [
+        ['Firmware gravado (Identidade)', 'PASS — flash confere com demo.elf (4096 bytes)'],
+        ['Núcleo rodando (Estado)', 'PASS — rodando em trabalho_pesado (demo.c:246), sem exceção; '
+                                    'flags de reset do RCC listadas'],
+        ['Temperatura e modo (Variáveis)', 'PASS — g_temp_c = 25,4 °C dentro de 20..30 °C; 40 '
+                                           'amostras em 2 s'],
+        ['Carga de CPU (Perfil)', 'PASS — carga 37 %, 63 % do tempo em ocioso'],
+        ['Interrupções (Linha do tempo)', 'PASS — 502 ms; SysTick a ~4 kHz (2 a 3,5 µs) e PendSV a '
+                                          '~800 Hz (8 a 10 µs); 1,8 % do tempo em interrupções'],
+        ['Estouro de g_rx_buf (Vigias)', 'FAIL esperado — o defeito ligado em 0,5 s escreveu 4 bytes '
+                                         'além do vetor, em copia_comando (demo.c:450)'],
+        ['Auditoria do binário', 'FAIL esperado — HAL_Delay e watchdog dentro de interrupção, '
+                                 'entre outros defeitos plantados no demo'],
+    ],
+    widths=[5.0, 11.0],
+    titulo='Blocos de firmware executados na NUCLEO-H753ZI',
+)
+para(
+    'O firmware de demonstração tem defeitos plantados, cada um ligado por um bit da variável '
+    'g_bug. O parâmetro "Ações durante o teste" do bloco escreve variáveis do firmware no meio '
+    'da captura: "g_bug = 1 @ 0.5 s" liga o estouro de vetor meio segundo depois do início. Na '
+    'figura abaixo, a vigia acusou as escritas e apontou a função e a linha.',
+    space_after=6
+)
+figura('gui_vigias_resultado.png',
+       'Vigias de memória: parâmetros (vetor g_rx_buf, ação g_bug = 1 @ 0.5 s) e o resultado com '
+       '4 violações na vigia após g_rx_buf')
+
+h2('17.4 Analisador de trace (Ferramentas)')
+para(
+    'Para investigar, e não só aprovar, use Ferramentas → Analisador de trace. Ele captura o SWO '
+    'com o firmware rodando (imediato, no próximo reset ou aplicando um reset) e mostra a linha '
+    'do tempo navegável: interrupções, funções amostradas, funções marcadas (hbr_trace.h) e '
+    'acessos a até 4 variáveis com detecção de race. As abas embaixo trazem as tabelas; "Salvar '
+    'evidência" grava a captura para o relatório.',
+    space_after=6
+)
+figura('gui_trace_tool.png',
+       'Analisador de trace na NUCLEO-H753ZI: captura com "Aplicar reset e capturar"; a linha '
+       'tracejada marca o reset e, depois dele, o boot e as interrupções')
+
+h2('17.5 Escrevendo um bloco de firmware')
+para(
+    'Um bloco de firmware é um bloco como os da seção 14, com três diferenças: carrega o .elf, '
+    'acha as variáveis pelo nome e lê a memória pela sonda (pal.mem) com o núcleo rodando. '
+    'O exemplo abaixo é o bloco "Taxa de contadores", resumido.',
+    space_after=6
+)
+codigo(r'''
+import time
+from core.analysis.metrics import Measurement, MeasurementSet
+from core.firmware.blockkit import ELF_HELP, firmware_audit, load_firmware, table
+from core.firmware.expr import locate, read_scalar
+from tests_builtin.base import BuiltinTest, TestResult
+from tests_builtin.params import Float, Text
+
+class FirmwareTicks(BuiltinTest):
+    # nome na biblioteca e nos resultados
+    name        = "Firmware — Ticks por segundo"
+    category    = "Firmware"                       # grupo no "+ Adicionar teste..."
+    description = "Mede quantas vezes por segundo o SysTick incrementa g_ticks."
+    # Parâmetros: viram campos no formulário do Plano de testes
+    params = {
+        "elf":      Text(".elf (opcional)", "", "vazio = .elf do projeto",
+                         help=ELF_HELP),
+        "contador": Text("Contador", "g_ticks"),   # nome da variável no código C
+        "janela_s": Float("Janela", 1.0, minimum=0.05, maximum=60.0, unit="s"),
+    }
+
+    def _run(self, pal) -> TestResult:
+        # p = valores do formulário; mem = memória do chip
+        p, mem = self.p, pal.mem
+        try:
+            image = load_firmware(p.elf)          # .elf do bloco ou do projeto
+        # .elf não achado: explica e reprova
+        except ValueError as exc:
+            return self._fail(str(exc))
+        # arquivo, SHA-256, sonda
+        self.audit["firmware"] = firmware_audit(image, mem)
+        # endereço e tipo pelo DWARF do .elf
+        loc = locate(image, p.contador, mem)
+        # 1ª leitura, com o firmware rodando
+        a = int(read_scalar(mem, loc))
+        time.sleep(p.janela_s)                     # espera a janela (ex.: 1 s)
+        b = int(read_scalar(mem, loc))             # 2ª leitura
+        # quanto o contador andou por segundo; "& 0xFFFFFFFF" corrige se ele deu a
+        # volta
+        taxa = ((b - a) & 0xFFFFFFFF) / p.janela_s
+        # tabela que vai para o relatório
+        self.audit["tabelas"] = [table("Leituras", ["Início", "Fim", "Taxa (/s)"],
+                                       [[a, b, f"{taxa:.1f}"]])]
+        ms = MeasurementSet()
+        # medida com limites: 990 a 1010 por segundo (SysTick de 1 ms ± 1 %)
+        ms.add(Measurement("fw_ticks_por_s", taxa, "/s",
+                           limit_min=990, limit_max=1010))
+        if not ms.all_within_limits():             # alguma medida fora do limite?
+            return self._fail(f"{taxa:.1f}/s", measurements=ms)
+        return self._pass(f"{taxa:.1f}/s", measurements=ms)
+''', caption='Bloco de firmware mínimo (o arquivo vai em TESTES_PLATAFORMA/FIRMWARE/)')
+table(
+    ['Recurso', 'Para que serve'],
+    [
+        ['load_firmware(p.elf)', '.elf do parâmetro ou do projeto; ValueError com orientação se faltar'],
+        ['locate / read_scalar', 'Expressões C ("g_sensor.raw[3]", "p->campo") resolvidas pelo DWARF'],
+        ['self.audit["tabelas"]', 'Tabelas que vão para o relatório (table(título, colunas, linhas))'],
+        ['self.audit["graficos"]', 'Gráficos do painel de detalhes e do relatório (linha, barras, '
+                                   'linha do tempo)'],
+        ['ActionRunner + parse_actions', 'Parâmetro "Ações durante o teste": escreve variáveis em '
+                                         'tempos marcados'],
+        ['target_skip(mem, "dwt", ...)', 'Pula (SKIP) com motivo quando o alvo não tem o recurso '
+                                          '(ex.: ESP32 sem DWT/SWO)'],
+    ],
+    widths=[5.0, 11.0],
+    titulo='Ferramentas de src/core/firmware/blockkit.py e expr.py',
+)
+para(
+    'Teste o bloco sem placa com o alvo simulado: sim.firmware_target.FirmwareTarget carrega o '
+    '.elf numa memória falsa, aceita poke("g_ticks", 100) e simula contadores, falhas e '
+    'amostras de PC (veja tests/unit/test_firmware_blocks.py).',
+    space_after=6
+)
+box(
+    'Os blocos de firmware foram executados na NUCLEO-H753ZI com o firmware de demonstração\n'
+    '(resultados da tabela acima). RTOS, heap, virada de contador, RAM suja, configuração do chip\n'
+    'e o caminho ESP32 foram validados só com o alvo simulado; o protocolo de bancada está em\n'
+    'docs/analises_bugs_firmware.md. Resultado de ferramenta não é evidência validada: os\n'
+    'critérios precisam de revisão técnica por outra pessoa antes de valer para aprovação.',
+    fill=FUNDO_AVISO,
+    title='  Validação',
+    title_color=VERMELHO
+)
+
+quebra()
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# 18. ERROS COMUNS
+# ══════════════════════════════════════════════════════════════════════════════
+h1('18. Erros Comuns e Como Resolver')
 
 table(
     ['Sintoma', 'Causa Provável', 'Solução'],
@@ -2783,9 +3172,9 @@ quebra()
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# 18. CHECKLIST
+# 19. CHECKLIST
 # ══════════════════════════════════════════════════════════════════════════════
-h1('18. Checklist Final — Antes de Executar no Hardware')
+h1('19. Checklist Final — Antes de Executar no Hardware')
 
 para('Antes de conectar a placa e rodar o teste, confirme cada item:', space_after=10)
 
@@ -2826,6 +3215,12 @@ items = [
         'Relatório conferido: coluna Margem e seção Critérios de análise',
         'Logs da sessão salvos (.jsonl) junto ao relatório quando houver FAIL/ERROR',
     ]),
+    ('Testes de firmware (seção 17)', [
+        '.elf compilado com -g e indicado no projeto; o bloco "Identidade" confere a flash',
+        'Clock da CPU e do SWO conferidos (H753 com HSI: 64 MHz; SWO 8 MHz, referência 64 MHz)',
+        'Ações durante o teste desfeitas no fim (ou reset da placa) antes da próxima rodada',
+        'Bloco novo testado primeiro com o FirmwareTarget (sem placa)',
+    ]),
     ('Testes com instrumentos (seção 13)', [
         'O teste usa get_oscilloscope()/get_spectrum_analyzer() e faz _skip() se for None',
         'Patrimônio e validade de calibração preenchidos no cadastro do instrumento',
@@ -2856,7 +3251,7 @@ doc.add_paragraph()
 
 box(
     'Arquivo de template pronto para copiar: DOC/TEMPLATE_TESTE.py\n'
-    'Exemplos funcionais: TESTES_PLATAFORMA/ (IO, UART, SPI, I2C, ADC, etc.)\n'
+    'Exemplos funcionais: TESTES_PLATAFORMA/ (IO, BLOCOS, FIRMWARE, ROBUSTEZ etc.)\n'
     'Arquivo de configuração de placa: src/boards/nucleo_f446re.py\n'
     'Dúvidas ou sugestões: rafael.macedoengenharia@gmail.com',
     fill='E8F4F8',
